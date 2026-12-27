@@ -11,17 +11,14 @@ permissions:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    outputs:
-      val: ${{ steps.plan.outputs.manifest }}
     steps:
       - uses: actions/checkout@v4
       - name: Install cargo-dist
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.sh | sh
-      - name: Plan release
-        id: plan
         run: |
-          dist plan --output-format=json > plan-dist-manifest.json
-          echo "manifest=$(jq -c . plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.sh | sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Verify dist plan
+        run: dist plan --tag="${{ github.ref_name }}" --output-format=json > plan-dist-manifest.json
 
   build-local-artifacts:
     needs: plan
@@ -31,10 +28,12 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
           - target: aarch64-apple-darwin
             os: macos-14
           - target: x86_64-apple-darwin
-            os: macos-13
+            os: macos-14
           - target: x86_64-pc-windows-msvc
             os: windows-latest
     runs-on: ${{ matrix.os }}
@@ -45,13 +44,17 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Install cargo-dist (Unix)
         if: runner.os != 'Windows'
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.sh | sh
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.sh | sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Install cargo-dist (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: irm https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.ps1 | iex
+        run: |
+          irm https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.ps1 | iex
+          "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build target artifacts
-        run: dist build --artifacts=local --target=${{ matrix.target }} --output-format=json
+        run: dist build --tag="${{ github.ref_name }}" --artifacts=local --target=${{ matrix.target }} --output-format=json
       - uses: actions/upload-artifact@v4
         with:
           name: artifacts-${{ matrix.target }}
@@ -63,14 +66,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install cargo-dist
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.sh | sh
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.sh | sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           pattern: artifacts-*
           path: target/distrib
           merge-multiple: true
       - name: Build installers (shell + powershell)
-        run: dist build --artifacts=global --output-format=json
+        run: dist build --tag="${{ github.ref_name }}" --artifacts=global --output-format=json
       - name: Generate unified install.sh and install.ps1 (installs pi-kids + pi-rust)
         env:
           RELEASE_TAG: ${{ github.ref_name }}
@@ -119,6 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" target/distrib/* \
+          FILES=$(find target/distrib -maxdepth 1 -type f)
+          gh release create "${{ github.ref_name }}" $FILES \
             --title "pi-kids ${{ github.ref_name }}" \
             --generate-notes
