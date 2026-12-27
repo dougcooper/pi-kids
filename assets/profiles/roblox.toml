@@ -25,6 +25,7 @@ forward_env = [
   "OPENAI_API_KEY",
   "GEMINI_API_KEY",
   "OPENROUTER_API_KEY",
+  "OPENCODE_API_KEY",
 ]
 
 [mcp_servers.roblox_studio]

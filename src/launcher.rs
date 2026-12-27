@@ -5,6 +5,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{bail, Context, Result};
 
+use crate::cli_mcp;
 use crate::paths::AppPaths;
 use crate::policy::{FilesystemMode, Policy, ResolvedPolicy};
 use crate::provision::{self, ProvisionedAgent};
@@ -283,9 +284,15 @@ pub fn build_pi_args(
         args.push(policy.pi.model.trim().to_string());
     }
 
-    if caps.has_models_flag && !policy.pi.models.is_empty() {
-        args.push("--models".to_string());
-        args.push(policy.pi.models.join(","));
+    if caps.has_models_flag {
+        if !policy.pi.models.is_empty() {
+            args.push("--models".to_string());
+            args.push(policy.pi.models.join(","));
+        } else if !policy.pi.model.trim().is_empty() {
+            // Lock scoped model list to the single parent-configured model
+            args.push("--models".to_string());
+            args.push(policy.pi.model.trim().to_string());
+        }
     }
 
     if !policy.pi.thinking.trim().is_empty() {
@@ -350,6 +357,7 @@ pub fn build_sanitized_env_from(
             "COLORTERM",
             "TERM_PROGRAM",
             "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
         ]
     };
 
@@ -365,11 +373,14 @@ pub fn build_sanitized_env_from(
         }
     }
 
-    let allowed_servers: Vec<&str> = policy
+    let mut allowed_servers: Vec<&str> = policy
         .enabled_mcp_servers()
         .into_iter()
         .map(|(n, _)| n)
         .collect();
+    if !policy.enabled_cli_tools().is_empty() {
+        allowed_servers.push(cli_mcp::CLI_MCP_SERVER_NAME);
+    }
 
     out.insert(
         "PI_CODING_AGENT_DIR".into(),

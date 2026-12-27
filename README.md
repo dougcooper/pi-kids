@@ -65,12 +65,32 @@ pi-kids setup
 ## Model, Custom API Endpoints & Auth Configuration
 
 `pi-kids` keeps your son's Pi configuration completely separate from your own `~/.pi/agent`:
-- **Built-in providers**: Run `pi-kids setup` and pick Anthropic, Google Gemini, OpenAI, or OpenRouter to store an API key in `<data_dir>/agent/auth.json` (or run `pi --agent-dir "<data_dir>/agent" auth login <provider>` for OAuth subscriptions).
-- **Custom API endpoints (Ollama, LM Studio, LiteLLM, OpenAI/Anthropic/Gemini-compatible proxies)**: Run `pi-kids setup` and choose **`5) Custom API endpoint`**. For OpenAI-compatible endpoints, `pi-kids` automatically queries `GET <baseUrl>/models` and gives you a numbered list to pick from (falling back to manual entry if `/models` isn't supported), then writes `<data_dir>/agent/models.json` and sets that model as the default automatically. You can also inspect models anytime with:
+- **Built-in providers**: Run `pi-kids setup` (interactive `inquire` wizard with arrow-key navigation and masked password input) and pick Anthropic, Google Gemini, OpenAI, or OpenRouter. By default, API keys are stored in your **OS Keychain** (Windows Credential Manager / macOS Keychain / Linux Secret Service) via `pi-kids secret` with zero plaintext secrets written to `auth.json` or `models.json`.
+- **Custom API endpoints (Omarchy local AI, Ollama, LM Studio, LiteLLM, OpenAI/Anthropic/Gemini-compatible proxies)**: Run `pi-kids setup` and choose **`Custom API endpoint`**. For OpenAI-compatible endpoints, `pi-kids` automatically queries `GET <baseUrl>/models` and opens a searchable multi-select checklist, stores the key in your OS Keychain (or `$ENV_VAR`), writes `<data_dir>/agent/models.json`, and sets that model as the default. You can also inspect models anytime with:
   ```bash
   pi-kids models --base-url https://your-endpoint/v1 --api-key '$MY_API_KEY'
   pi-kids models --refresh
   ```
+
+---
+
+## Safe Local CLI Tools (`[cli_tools.*]`)
+
+Instead of enabling a general shell (`bash` / `powershell`), parents can allowlist specific local CLI tools (such as `selene`, `stylua`, `rojo`, or `godot`) inside any profile TOML:
+
+```toml
+[cli_tools.selene]
+enabled = true
+description = "Run the Selene Luau linter inside the sandbox workspace"
+command = "selene"
+fixed_args = []
+allowed_args_regex = ['^[A-Za-z0-9_./-]+$']
+denied_args_regex = ['^--config']
+timeout_seconds = 30
+allow_outside_sandbox = false
+```
+
+`pi-kids` exposes each enabled entry through its built-in `cli_tools` MCP server (`run_<name>`) with **no shell (`sh -c` / `cmd.exe /c`)**, fixed sandbox `cwd`, sanitized environment, path-escape blocking, timeouts, and full audit logging in `pi-kids logs --server cli_tools`.
 - **Default AI model**: Format is `<provider>/<model>` (for example `anthropic/claude-sonnet-4-5`, `google/gemini-2.5-pro`, or `custom/qwen2.5-coder:14b`). You can change it in your profile TOML under `[pi]` or switch interactively inside Pi with `/model`:
   ```toml
   [pi]

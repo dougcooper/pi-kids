@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod cli;
+pub mod cli_mcp;
 pub mod discovery;
 pub mod doctor;
 pub mod endpoint;
@@ -12,4 +13,5 @@ pub mod policy;
 pub mod profile_cmd;
 pub mod profiles;
 pub mod provision;
+pub mod secrets;
 pub mod setup;

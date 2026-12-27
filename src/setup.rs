@@ -1,9 +1,9 @@
 use std::env;
 use std::fs;
-use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
 use serde_json::{json, Map, Value};
 
 use crate::endpoint;
@@ -12,6 +12,7 @@ use crate::paths::AppPaths;
 use crate::policy::{self, Policy, ResolvedPolicy};
 use crate::profiles;
 use crate::provision;
+use crate::secrets;
 
 pub fn run_setup(
     paths: &AppPaths,
@@ -54,7 +55,6 @@ pub fn run_setup(
         );
     }
 
-    // Set this profile as default if no default-profile is stored yet (or if explicitly requested)
     if explicit_profile.is_some() || !paths.default_profile_file.exists() {
         policy::write_default_profile(paths, &profile_name)?;
     }
@@ -82,10 +82,28 @@ pub fn run_setup(
         }
     }
 
+    let self_exe = env::current_exe().context("failed to determine current executable path")?;
+
     // 3. Optional interactive provider/endpoint + default model configuration
     if !non_interactive {
-        let suggested_model = configure_provider_interactive(&paths.agent_dir)?;
-        configure_model_interactive(&mut policy, &profile_path, suggested_model.as_deref())?;
+        match configure_provider_interactive(&paths.agent_dir, &self_exe) {
+            Ok(suggested_model) => {
+                if let Err(err) =
+                    configure_model_interactive(&mut policy, &profile_path, suggested_model.as_deref())
+                {
+                    if !is_user_cancel(&err) {
+                        return Err(err);
+                    }
+                    println!("Setup cancelled.");
+                    return Ok(());
+                }
+            }
+            Err(err) if is_user_cancel(&err) => {
+                println!("Setup cancelled.");
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        }
     }
 
     // 4. Provision managed agent-dir immediately so `pi-kids doctor` works right away
@@ -94,7 +112,6 @@ pub fn run_setup(
         source_path: Some(profile_path.clone()),
         source_label: profile_path.display().to_string(),
     };
-    let self_exe = env::current_exe().context("failed to determine current executable path")?;
     provision::provision_agent_dir(paths, &resolved, &self_exe)?;
     println!(
         "[OK] Provisioned managed agent dir: {}",
@@ -105,7 +122,10 @@ pub fn run_setup(
     let should_shortcut = if create_shortcut {
         true
     } else if !non_interactive {
-        prompt_yes_no("Create a desktop/launcher shortcut for Pi Kids? [y/N]: ")?
+        Confirm::new("Create a desktop/launcher shortcut for Pi Kids?")
+            .with_default(false)
+            .prompt()
+            .unwrap_or(false)
     } else {
         false
     };
@@ -133,75 +153,196 @@ pub fn run_setup(
     Ok(())
 }
 
-/// Interactive provider / custom API endpoint configuration.
-/// Returns an optional suggested `<provider>/<model>` string for the model prompt.
-fn configure_provider_interactive(agent_dir: &Path) -> Result<Option<String>> {
+fn is_user_cancel(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<InquireError>()
+        .map(|e| {
+            matches!(
+                e,
+                InquireError::OperationCanceled | InquireError::OperationInterrupted
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// Interactive provider / custom API endpoint configuration powered by `inquire`.
+fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<Option<String>> {
     let auth_path = agent_dir.join("auth.json");
     let models_path = agent_dir.join("models.json");
     let has_existing = auth_path.is_file() || models_path.is_file();
 
     if has_existing {
         if auth_path.is_file() {
-            println!("[OK] Existing managed auth.json found: {}", auth_path.display());
+            println!("[OK] Existing managed auth.json: {}", auth_path.display());
         }
         if models_path.is_file() {
-            println!(
-                "[OK] Existing custom endpoints file found: {}",
-                models_path.display()
-            );
+            println!("[OK] Existing custom endpoints: {}", models_path.display());
         }
-        if !prompt_yes_no("Configure or add a provider / custom API endpoint? [y/N]: ")? {
+        let proceed = Confirm::new("Configure or add a provider / custom API endpoint?")
+            .with_default(false)
+            .prompt()?;
+        if !proceed {
             return Ok(None);
         }
     }
 
     println!();
-    println!("Choose how Pi Kids connects to an AI model:");
-    println!("  1) Anthropic (Claude)");
-    println!("  2) Google (Gemini)");
-    println!("  3) OpenAI (GPT)");
-    println!("  4) OpenRouter");
-    println!("  5) Custom API endpoint (Ollama, LM Studio, LiteLLM, proxy, OpenAI/Anthropic-compatible)");
-    println!("  6) Skip for now");
+    let choices = vec![
+        "Anthropic (Claude)",
+        "Google (Gemini)",
+        "OpenAI (GPT)",
+        "OpenRouter",
+        "OpenCode Zen (opencode)",
+        "OpenCode Go (opencode-go)",
+        "Custom API endpoint (Omarchy local AI, Ollama, LM Studio, LiteLLM, proxy)",
+        "Skip for now",
+    ];
 
-    let choice = prompt_line("Choice [1-6, default 6]: ")?;
-    match choice.trim().to_ascii_lowercase().as_str() {
-        "1" | "anthropic" => {
-            save_api_key(&auth_path, "anthropic")?;
+    let picked = Select::new("How should Pi Kids connect to an AI model?", choices).prompt()?;
+
+    match picked {
+        "Anthropic (Claude)" => {
+            configure_builtin_provider_key(&auth_path, "anthropic", self_exe)?;
             Ok(Some("anthropic/claude-sonnet-4-5".to_string()))
         }
-        "2" | "google" | "gemini" => {
-            save_api_key(&auth_path, "google")?;
+        "Google (Gemini)" => {
+            configure_builtin_provider_key(&auth_path, "google", self_exe)?;
             Ok(Some("google/gemini-2.5-pro".to_string()))
         }
-        "3" | "openai" => {
-            save_api_key(&auth_path, "openai")?;
+        "OpenAI (GPT)" => {
+            configure_builtin_provider_key(&auth_path, "openai", self_exe)?;
             Ok(Some("openai/gpt-4o".to_string()))
         }
-        "4" | "openrouter" => {
-            save_api_key(&auth_path, "openrouter")?;
+        "OpenRouter" => {
+            configure_builtin_provider_key(&auth_path, "openrouter", self_exe)?;
             Ok(Some("openrouter/anthropic/claude-sonnet-4-5".to_string()))
         }
-        "5" | "custom" => configure_custom_endpoint(&models_path),
-        "" | "6" | "skip" => {
-            println!(
-                "Skipping provider setup. You can also sign in via OAuth (`pi --agent-dir \"{}\" auth login <provider>`) or re-run `pi-kids setup` anytime.",
-                agent_dir.display()
-            );
-            Ok(None)
+        "OpenCode Zen (opencode)" => {
+            configure_builtin_provider_key(&auth_path, "opencode", self_exe)?;
+            Ok(Some("opencode/".to_string()))
         }
-        other => {
-            save_api_key(&auth_path, other)?;
+        "OpenCode Go (opencode-go)" => {
+            configure_builtin_provider_key(&auth_path, "opencode-go", self_exe)?;
+            Ok(Some("opencode-go/".to_string()))
+        }
+        "Custom API endpoint (Omarchy local AI, Ollama, LM Studio, LiteLLM, proxy)" => {
+            configure_custom_endpoint(&models_path, self_exe)
+        }
+        _ => {
+            println!(
+                "Skipping provider setup. Re-run `pi-kids setup` anytime to configure a provider."
+            );
             Ok(None)
         }
     }
 }
 
-fn save_api_key(auth_path: &Path, provider: &str) -> Result<()> {
-    let key = prompt_line(&format!(
-        "API key for '{provider}' (leave blank to cancel): "
-    ))?;
-    if key.trim().is_empty() {
+/// Prompt (masked!) for an API key and store it securely in OS Keychain (preferred),
+/// as an `$ENV_VAR` reference, or in `auth.json`/`models.json`.
+fn prompt_and_store_secret(
+    secret_name: &str,
+    label: &str,
+    allow_empty_local: bool,
+    self_exe: &Path,
+) -> Result<Option<(String, String)>> {
+    let storage_choices = if allow_empty_local {
+        vec![
+            "OS Keychain (recommended — no plaintext key on disk)",
+            "Environment variable reference (e.g. $MY_API_KEY)",
+            "No key required (local server like Ollama / LM Studio)",
+            "Store directly in managed config file",
+        ]
+    } else {
+        vec![
+            "OS Keychain (recommended — no plaintext key on disk)",
+            "Environment variable reference (e.g. $MY_API_KEY)",
+            "Store directly in managed config file",
+        ]
+    };
+
+    let storage = Select::new(
+        &format!("How should the {label} API key be stored?"),
+        storage_choices,
+    )
+    .prompt()?;
+
+    match storage {
+        "No key required (local server like Ollama / LM Studio)" => {
+            Ok(Some(("local".to_string(), "local".to_string())))
+        }
+        "Environment variable reference (e.g. $MY_API_KEY)" => {
+            let var = Text::new("Environment variable name (without $):")
+                .with_placeholder("MY_API_KEY")
+                .prompt()?;
+            let cleaned = var.trim().trim_start_matches('$').to_string();
+            if cleaned.is_empty() {
+                return Ok(None);
+            }
+            let ref_str = format!("${cleaned}");
+            let resolved = endpoint::resolve_api_key_value(&ref_str);
+            Ok(Some((ref_str, resolved)))
+        }
+        "OS Keychain (recommended — no plaintext key on disk)" => {
+            let raw = Password::new(&format!("Enter API key for {label}:"))
+                .with_display_mode(PasswordDisplayMode::Masked)
+                .without_confirmation()
+                .prompt()?;
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            match secrets::set_secret(secret_name, &trimmed) {
+                Ok(()) => {
+                    let cmd_ref = secrets::pi_command_reference(self_exe, secret_name);
+                    println!("[OK] Stored key in OS Keychain (no plaintext written to disk).");
+                    Ok(Some((cmd_ref, trimmed)))
+                }
+                Err(err) => {
+                    println!("[WARN] OS Keychain unavailable ({err}).");
+                    let fallback = Confirm::new(
+                        "Fall back to storing the key in the managed config file (0600 permissions)?",
+                    )
+                    .with_default(true)
+                    .prompt()?;
+                    if fallback {
+                        Ok(Some((trimmed.clone(), trimmed)))
+                    } else {
+                        Ok(None)
+                    }
+                }
+            }
+        }
+        _ => {
+            let raw = Password::new(&format!("Enter API key for {label}:"))
+                .with_display_mode(PasswordDisplayMode::Masked)
+                .without_confirmation()
+                .prompt()?;
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some((trimmed.clone(), trimmed)))
+        }
+    }
+}
+
+fn configure_builtin_provider_key(
+    auth_path: &Path,
+    provider: &str,
+    self_exe: &Path,
+) -> Result<()> {
+    let secret_name = format!("provider:{provider}");
+    let Some((stored_value, _)) =
+        prompt_and_store_secret(&secret_name, provider, false, self_exe)?
+    else {
+        return Ok(());
+    };
+
+    // For env-var references on built-in providers, let Pi read the env var natively
+    // if user chose an env var instead of writing a literal `$NAME` into auth.json.
+    if let Some(var_name) = stored_value.strip_prefix('$') {
+        println!(
+            "[INFO] Make sure '{var_name}' is listed under host.forward_env in your profile TOML."
+        );
         return Ok(());
     }
 
@@ -218,109 +359,85 @@ fn save_api_key(auth_path: &Path, provider: &str) -> Result<()> {
         provider.to_string(),
         json!({
             "type": "api_key",
-            "key": key.trim()
+            "key": stored_value
         }),
     );
 
     fs::write(auth_path, serde_json::to_string_pretty(&Value::Object(root))?)?;
     restrict_file_permissions(auth_path);
-    println!("[OK] Saved '{provider}' API key to {}", auth_path.display());
+    println!("[OK] Saved '{provider}' credential reference to {}", auth_path.display());
     Ok(())
 }
 
-fn configure_custom_endpoint(models_path: &Path) -> Result<Option<String>> {
+fn configure_custom_endpoint(models_path: &Path, self_exe: &Path) -> Result<Option<String>> {
     println!();
     println!("--- Custom API Endpoint Setup ---");
 
-    let provider_id = prompt_line("Endpoint name [default: custom, e.g. ollama, litellm, proxy]: ")?;
-    let provider_id = if provider_id.trim().is_empty() {
-        "custom".to_string()
-    } else {
-        provider_id.trim().to_string()
-    };
+    let provider_id = Text::new("Endpoint name:")
+        .with_default("custom")
+        .with_help_message("Short name used in <endpoint>/<model>, e.g. omarchy, ollama, litellm")
+        .prompt()?;
+    let provider_id = provider_id.trim().to_string();
+    if provider_id.is_empty() {
+        return Ok(None);
+    }
 
-    let base_url = prompt_line("Base URL (e.g. http://localhost:11434/v1 or https://my-proxy/v1): ")?;
-    if base_url.trim().is_empty() {
+    let base_url = Text::new("Base URL:")
+        .with_placeholder("http://127.0.0.1:11435/v1")
+        .with_help_message("OpenAI/Anthropic/Gemini-compatible base URL (usually ends with /v1)")
+        .prompt()?;
+    let base_url = base_url.trim().to_string();
+    if base_url.is_empty() {
         println!("No base URL entered; cancelled custom endpoint setup.");
         return Ok(None);
     }
 
-    println!("API format:");
-    println!("  1) openai-completions   (default — Ollama, LM Studio, vLLM, LiteLLM, most proxies)");
-    println!("  2) openai-responses");
-    println!("  3) anthropic-messages");
-    println!("  4) google-generative-ai");
-    let api_choice = prompt_line("API format [1-4, default 1]: ")?;
-    let api = match api_choice.trim() {
-        "" | "1" | "openai-completions" => "openai-completions",
-        "2" | "openai-responses" => "openai-responses",
-        "3" | "anthropic-messages" => "anthropic-messages",
-        "4" | "google-generative-ai" => "google-generative-ai",
-        other => other,
-    };
+    let api_choices = vec![
+        "openai-completions",
+        "openai-responses",
+        "anthropic-messages",
+        "google-generative-ai",
+    ];
+    let api = Select::new("API protocol format:", api_choices)
+        .with_help_message("Use openai-completions for Omarchy local AI, Ollama, LM Studio, LiteLLM, vLLM")
+        .prompt()?;
 
-    let api_key = prompt_line(
-        "API key (or $ENV_VAR name; press Enter if local/no key required): ",
-    )?;
-    let api_key_value = if api_key.trim().is_empty() {
-        "local".to_string()
-    } else {
-        api_key.trim().to_string()
+    let secret_name = format!("endpoint:{provider_id}");
+    let Some((stored_key, live_key)) =
+        prompt_and_store_secret(&secret_name, &provider_id, true, self_exe)?
+    else {
+        return Ok(None);
     };
 
     let model_ids: Vec<String> = if matches!(api, "openai-completions" | "openai-responses") {
-        println!("Checking {}/models for available models...", base_url.trim().trim_end_matches('/'));
-        match endpoint::fetch_endpoint_models(base_url.trim(), &api_key_value) {
+        println!(
+            "Checking {}/models for available models...",
+            base_url.trim_end_matches('/')
+        );
+        match endpoint::fetch_endpoint_models(&base_url, &live_key) {
             Ok(discovered) if !discovered.is_empty() => {
-                let show_count = discovered.len().min(40);
-                println!("Found {} model(s):", discovered.len());
-                for (i, m) in discovered.iter().take(show_count).enumerate() {
-                    println!("  {:>3}) {m}", i + 1);
+                println!("Found {} model(s) on endpoint.", discovered.len());
+                let picked = MultiSelect::new(
+                    "Select model(s) to enable (Space to toggle, type to filter, Enter to confirm):",
+                    discovered.clone(),
+                )
+                .with_default(&[0])
+                .prompt()?;
+
+                if picked.is_empty() {
+                    vec![discovered[0].clone()]
+                } else {
+                    picked
                 }
-                if discovered.len() > show_count {
-                    println!(
-                        "  ... and {} more (run `pi-kids models --base-url \"{}\"` to see all)",
-                        discovered.len() - show_count,
-                        base_url.trim()
-                    );
-                }
-                let sel = prompt_line(
-                    "Pick model(s) by number (e.g. 1, 1,3, 1-3, 'all') or type ID [default: 1]: ",
-                )?;
-                endpoint::parse_model_selection(&sel, &discovered)
             }
-            Ok(_) => {
-                println!("[INFO] Endpoint returned an empty model list; enter model ID(s) manually.");
-                let models_input = prompt_line(
-                    "Model ID(s) on this endpoint (comma-separated, e.g. qwen2.5-coder:14b): ",
-                )?;
-                models_input
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            }
+            Ok(_) => prompt_manual_models()?,
             Err(err) => {
                 println!("[WARN] Could not auto-list models ({err}). Enter model ID(s) manually.");
-                let models_input = prompt_line(
-                    "Model ID(s) on this endpoint (comma-separated, e.g. qwen2.5-coder:14b): ",
-                )?;
-                models_input
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect()
+                prompt_manual_models()?
             }
         }
     } else {
-        let models_input = prompt_line(
-            "Model ID(s) on this endpoint (comma-separated, e.g. claude-sonnet-4-5): ",
-        )?;
-        models_input
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
+        prompt_manual_models()?
     };
 
     if model_ids.is_empty() {
@@ -331,19 +448,29 @@ fn configure_custom_endpoint(models_path: &Path) -> Result<Option<String>> {
     save_custom_endpoint(
         models_path,
         &provider_id,
-        base_url.trim(),
+        &base_url,
         api,
-        &api_key_value,
+        &stored_key,
         &model_ids,
     )?;
 
     let first_full_model = format!("{provider_id}/{}", model_ids[0]);
     println!(
-        "[OK] Saved custom endpoint '{provider_id}' ({}) to {}",
-        base_url.trim(),
+        "[OK] Saved custom endpoint '{provider_id}' ({base_url}) to {}",
         models_path.display()
     );
     Ok(Some(first_full_model))
+}
+
+fn prompt_manual_models() -> Result<Vec<String>> {
+    let raw = Text::new("Model ID(s) on this endpoint (comma-separated):")
+        .with_placeholder("qwen2.5-coder:14b")
+        .prompt()?;
+    Ok(raw
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect())
 }
 
 pub fn save_custom_endpoint(
@@ -399,35 +526,20 @@ fn configure_model_interactive(
     suggested: Option<&str>,
 ) -> Result<()> {
     println!();
-    println!("Which AI model should Pi Kids start with?");
-    println!("  Format is <provider>/<model> (for example: anthropic/claude-sonnet-4-5, google/gemini-2.5-pro, or custom/my-model).");
-    println!("  Leave blank to keep the current setting (you can always switch models inside Pi with /model).");
+    let default_val = suggested
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| policy.pi.model.clone());
 
-    let prompt = match suggested {
-        Some(s) => format!(
-            "Default AI model [Press Enter for '{s}', or type another]: "
-        ),
-        None => {
-            let current = if policy.pi.model.is_empty() {
-                "auto / pick with /model".to_string()
-            } else {
-                policy.pi.model.clone()
-            };
-            format!("Default AI model [current: {current}]: ")
-        }
-    };
+    let mut prompt = Text::new("Default AI model (<provider>/<model>, leave blank to pick with /model):")
+        .with_help_message("Examples: anthropic/claude-sonnet-4-5, google/gemini-2.5-pro, custom/my-model");
+    if !default_val.is_empty() {
+        prompt = prompt.with_default(&default_val);
+    }
 
-    let answer = prompt_line(&prompt)?;
-    let chosen = if !answer.trim().is_empty() {
-        Some(answer.trim().to_string())
-    } else if let Some(s) = suggested {
-        Some(s.to_string())
-    } else {
-        None
-    };
-
-    if let Some(model) = chosen {
-        policy.pi.model = model;
+    let answer = prompt.prompt()?;
+    let trimmed = answer.trim();
+    if !trimmed.is_empty() && trimmed != policy.pi.model {
+        policy.pi.model = trimmed.to_string();
         let updated = toml::to_string_pretty(policy)?;
         fs::write(profile_path, updated)?;
         println!(
@@ -438,19 +550,6 @@ fn configure_model_interactive(
     }
 
     Ok(())
-}
-
-fn prompt_line(prompt: &str) -> Result<String> {
-    print!("{prompt}");
-    io::stdout().flush()?;
-    let mut buf = String::new();
-    io::stdin().read_line(&mut buf)?;
-    Ok(buf.trim_end_matches(&['\r', '\n'][..]).to_string())
-}
-
-fn prompt_yes_no(prompt: &str) -> Result<bool> {
-    let ans = prompt_line(prompt)?;
-    Ok(matches!(ans.trim().to_ascii_lowercase().as_str(), "y" | "yes"))
 }
 
 #[cfg(unix)]

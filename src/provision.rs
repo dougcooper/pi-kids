@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
 
+use crate::cli_mcp;
 use crate::paths::AppPaths;
 use crate::policy::{FilesystemMode, ResolvedPolicy};
 use crate::profiles;
@@ -81,6 +82,27 @@ pub fn provision_agent_dir(
         mcp_servers.insert(name.to_string(), Value::Object(entry));
     }
 
+    let has_cli_tools = !policy.enabled_cli_tools().is_empty();
+    if has_cli_tools {
+        let mut args = vec!["cli-mcp".to_string()];
+        if let Some(src_path) = &resolved.source_path {
+            args.push("--policy".to_string());
+            args.push(src_path.to_string_lossy().to_string());
+        } else {
+            args.push("--profile".to_string());
+            args.push(policy.profile.name.clone());
+        }
+        let mut entry = Map::new();
+        entry.insert("command".into(), json!(self_exe_str));
+        entry.insert("args".into(), json!(args));
+        entry.insert("exposure".into(), json!("direct"));
+        entry.insert(
+            "description".into(),
+            json!("Allowlisted local CLI tools configured by parent policy"),
+        );
+        mcp_servers.insert(cli_mcp::CLI_MCP_SERVER_NAME.to_string(), Value::Object(entry));
+    }
+
     let mcp_json = json!({
         "$schema": "https://pi.dev/schemas/mcp.schema.json",
         "mcpServers": Value::Object(mcp_servers)
@@ -89,11 +111,14 @@ pub fn provision_agent_dir(
     write_pretty_json(&mcp_config_path, &mcp_json)?;
 
     // 3. extensions/kids-guard.ts with embedded runtime config
-    let allowed_servers: Vec<String> = policy
+    let mut allowed_servers: Vec<String> = policy
         .enabled_mcp_servers()
         .into_iter()
         .map(|(n, _)| n.to_string())
         .collect();
+    if has_cli_tools {
+        allowed_servers.push(cli_mcp::CLI_MCP_SERVER_NAME.to_string());
+    }
 
     let guard_config = json!({
         "fsMode": policy.host.filesystem_mode.as_str(),
@@ -118,6 +143,22 @@ pub fn provision_agent_dir(
     let system_prompt_path = agent_dir.join("SYSTEM.md");
     fs::write(&system_prompt_path, prompt_text)
         .with_context(|| format!("failed to write {}", system_prompt_path.display()))?;
+
+    // 6. keybindings.json (disable model/thinking switching, external host editor, and session deletion)
+    let keybindings = json!({
+        "$schema": "https://pi.dev/schemas/keybindings.schema.json",
+        "app.model.select": [],
+        "app.model.cycleForward": [],
+        "app.model.cycleBackward": [],
+        "app.models.save": [],
+        "app.thinking.cycle": [],
+        "app.thinking.save": [],
+        "app.editor.external": [],
+        "app.session.delete": [],
+        "app.session.deleteNoninvasive": []
+    });
+    let keybindings_path = agent_dir.join("keybindings.json");
+    write_pretty_json(&keybindings_path, &keybindings)?;
 
     Ok(ProvisionedAgent {
         agent_dir: agent_dir.clone(),

@@ -4,7 +4,7 @@ use clap::Parser;
 use pi_kids::cli::{Cli, Command};
 use pi_kids::paths::AppPaths;
 use pi_kids::policy::Policy;
-use pi_kids::{doctor, endpoint, launcher, logs, mcp_proxy, profile_cmd, setup};
+use pi_kids::{cli_mcp, doctor, endpoint, launcher, logs, mcp_proxy, profile_cmd, secrets, setup};
 
 fn main() -> ExitCode {
     match try_main() {
@@ -48,6 +48,18 @@ fn try_main() -> anyhow::Result<ExitCode> {
                 upstream.as_deref(),
                 &upstream_args,
             )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::CliMcp) => {
+            let resolved =
+                Policy::resolve(&paths, cli.policy.as_deref(), cli.profile.as_deref())?;
+            let sandbox_dir = resolved.policy.resolved_sandbox_dir(&paths);
+            paths.ensure_dirs(&sandbox_dir)?;
+            cli_mcp::run_cli_mcp(&resolved.policy, &sandbox_dir, &paths.logs_dir)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Secret { command }) => {
+            secrets::run_secret_cmd(command)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Setup {

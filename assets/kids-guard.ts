@@ -29,6 +29,23 @@ const CONFIG: PiKidsConfig = /*__PI_KIDS_CONFIG__*/ {
 };
 
 const ALWAYS_BLOCKED_TOOLS = new Set(["bash", "powershell", "codemode"]);
+const LOCKED_ADMIN_COMMANDS = [
+  "login",
+  "logout",
+  "model",
+  "scoped-models",
+  "thinking",
+  "llama",
+  "settings",
+  "mcp",
+  "trust",
+  "reload",
+  "share",
+  "export",
+  "import",
+  "bug",
+];
+const LOCKED_ADMIN_COMMAND_SET = new Set(LOCKED_ADMIN_COMMANDS);
 const FS_TOOLS = new Set(["read", "write", "edit", "ls", "find", "grep"]);
 const WINDOWS_RESERVED_NAMES = new Set([
   "con",
@@ -157,6 +174,39 @@ export default function (pi: any) {
         truncated: false,
       },
     };
+  });
+
+  // 1b. Lock parent-only admin slash commands (providers, models, settings, MCP, public sharing)
+  for (const cmdName of LOCKED_ADMIN_COMMANDS) {
+    pi.registerCommand(cmdName, {
+      description: "Locked by Pi Kids parent settings",
+      handler: async (_args: any, ctx: any) => {
+        if (ctx?.ui?.notify) {
+          ctx.ui.notify(
+            `/${cmdName} is locked in Pi Kids safe mode. Ask a parent to run 'pi-kids setup'.`,
+            "warning"
+          );
+        }
+      },
+    });
+  }
+
+  // Defense-in-depth: also intercept locked slash commands in raw input events
+  pi.on("input", async (event: any, ctx: any) => {
+    const raw = String(event?.text ?? "").trim();
+    if (raw.startsWith("/")) {
+      const cmd = raw.slice(1).split(/\s+/)[0]?.toLowerCase() ?? "";
+      if (LOCKED_ADMIN_COMMAND_SET.has(cmd)) {
+        if (ctx?.ui?.notify) {
+          ctx.ui.notify(
+            `/${cmd} is locked in Pi Kids safe mode. Ask a parent to run 'pi-kids setup'.`,
+            "warning"
+          );
+        }
+        return { action: "handled" };
+      }
+    }
+    return { action: "continue" };
   });
 
   // 2. Hard-block disallowed tools and enforce sandbox path boundaries

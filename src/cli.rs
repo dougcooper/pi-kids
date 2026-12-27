@@ -57,6 +57,15 @@ pub enum Command {
         upstream_args: Vec<String>,
     },
 
+    /// Run the built-in stdio MCP server for allowlisted `[cli_tools.<name>]` entries
+    CliMcp,
+
+    /// Store, retrieve, or delete secrets in the OS keychain (used by Pi's `!command` auth lookup)
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
+
     /// Interactive parent setup wizard (installs pi-rust if missing, configures policy, auth, sandbox, and optional OS shortcut)
     Setup {
         /// Skip interactive prompts and write defaults only
@@ -149,5 +158,26 @@ pub enum ProfileCommand {
     Path {
         /// Optional profile name
         name: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SecretCommand {
+    /// Prompt (masked) and store a secret in the OS keychain
+    Set {
+        /// Secret key name (e.g. provider:anthropic or endpoint:omarchy)
+        name: String,
+    },
+
+    /// Print a stored secret from the OS keychain to stdout (for Pi `!command` auth)
+    Get {
+        /// Secret key name
+        name: String,
+    },
+
+    /// Delete a stored secret from the OS keychain
+    Delete {
+        /// Secret key name
+        name: String,
     },
 }

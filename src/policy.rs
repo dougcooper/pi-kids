@@ -24,6 +24,9 @@ pub struct Policy {
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
 
     #[serde(default)]
+    pub cli_tools: BTreeMap<String, CliToolConfig>,
+
+    #[serde(default)]
     pub guards: GuardsConfig,
 }
 
@@ -198,6 +201,51 @@ impl McpServerConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CliToolConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    #[serde(default)]
+    pub description: String,
+
+    pub command: String,
+
+    #[serde(default)]
+    pub fixed_args: Vec<String>,
+
+    #[serde(default)]
+    pub allowed_args_regex: Vec<String>,
+
+    #[serde(default)]
+    pub denied_args_regex: Vec<String>,
+
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+
+    #[serde(default = "default_cli_timeout")]
+    pub timeout_seconds: u32,
+
+    #[serde(default)]
+    pub allow_outside_sandbox: bool,
+}
+
+impl Default for CliToolConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            description: String::new(),
+            command: String::new(),
+            fixed_args: Vec::new(),
+            allowed_args_regex: Vec::new(),
+            denied_args_regex: Vec::new(),
+            env: BTreeMap::new(),
+            timeout_seconds: default_cli_timeout(),
+            allow_outside_sandbox: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GuardsConfig {
     #[serde(default)]
@@ -354,11 +402,43 @@ impl Policy {
                 })?;
             }
         }
+        for (name, tool) in &self.cli_tools {
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                bail!(
+                    "invalid CLI tool name '{name}': must contain only letters, digits, '_', or '-'"
+                );
+            }
+            if tool.command.trim().is_empty() {
+                bail!("cli_tools.{name}.command cannot be empty");
+            }
+            for pattern in &tool.allowed_args_regex {
+                Regex::new(pattern).with_context(|| {
+                    format!("invalid regex in cli_tools.{name}.allowed_args_regex: {pattern}")
+                })?;
+            }
+            for pattern in &tool.denied_args_regex {
+                Regex::new(pattern).with_context(|| {
+                    format!("invalid regex in cli_tools.{name}.denied_args_regex: {pattern}")
+                })?;
+            }
+        }
         Ok(())
     }
 
     pub fn enabled_mcp_servers(&self) -> Vec<(&str, &McpServerConfig)> {
         self.mcp_servers
+            .iter()
+            .filter(|(_, cfg)| cfg.enabled)
+            .map(|(k, v)| (k.as_str(), v))
+            .collect()
+    }
+
+    pub fn enabled_cli_tools(&self) -> Vec<(&str, &CliToolConfig)> {
+        self.cli_tools
             .iter()
             .filter(|(_, cfg)| cfg.enabled)
             .map(|(k, v)| (k.as_str(), v))
@@ -436,12 +516,17 @@ fn default_rate_limit() -> u32 {
     60
 }
 
+fn default_cli_timeout() -> u32 {
+    30
+}
+
 fn default_forward_env() -> Vec<String> {
     vec![
         "ANTHROPIC_API_KEY".into(),
         "OPENAI_API_KEY".into(),
         "GEMINI_API_KEY".into(),
         "OPENROUTER_API_KEY".into(),
+        "OPENCODE_API_KEY".into(),
     ]
 }
 

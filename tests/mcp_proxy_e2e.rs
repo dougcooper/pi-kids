@@ -410,3 +410,101 @@ blocked_tools = ["open_cloud_invoke"]
         "unexpected doctor output:\n{stdout}"
     );
 }
+
+#[test]
+fn cli_mcp_runs_allowlisted_tool_and_blocks_sandbox_escapes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let policy_path = tmp.path().join("cli-tools.toml");
+
+    // Use `pi-kids --version` as a cross-platform safe CLI binary available on Windows/macOS/Linux
+    let custom_toml = format!(
+        r#"
+[profile]
+name = "cli-test"
+title = "CLI Test"
+badge = "Safe"
+
+[cli_tools.selfcheck]
+enabled = true
+description = "Check pi-kids version safely"
+command = {:?}
+fixed_args = []
+denied_args_regex = ['^--bad']
+timeout_seconds = 10
+allow_outside_sandbox = false
+"#,
+        pi_kids_bin().to_string_lossy()
+    );
+    fs::write(&policy_path, custom_toml).unwrap();
+
+    let mut child = Command::new(pi_kids_bin())
+        .env("PI_KIDS_HOME", tmp.path())
+        .args(["cli-mcp", "--policy", policy_path.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cli-mcp");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+
+    let list = send_recv(
+        &mut stdin,
+        &mut reader,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }),
+    );
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["run_selfcheck"]);
+
+    // Allowed invocation
+    let ok = send_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "run_selfcheck", "arguments": { "args": ["--version"] } }
+        }),
+    );
+    assert_eq!(ok["result"]["isError"], false);
+    assert!(ok["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("pi-kids"));
+
+    // Blocked by denied_args_regex
+    let blocked_flag = send_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "run_selfcheck", "arguments": { "args": ["--bad-flag"] } }
+        }),
+    );
+    assert_eq!(blocked_flag["result"]["isError"], true);
+
+    // Blocked by sandbox path escape
+    let blocked_escape = send_recv(
+        &mut stdin,
+        &mut reader,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "run_selfcheck", "arguments": { "args": ["../etc/passwd"] } }
+        }),
+    );
+    assert_eq!(blocked_escape["result"]["isError"], true);
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
