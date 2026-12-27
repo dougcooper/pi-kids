@@ -13,3 +13,4 @@ targets = [
   "x86_64-pc-windows-msvc",
 ]
 install-updater = false
+allow-dirty = ["ci"]
