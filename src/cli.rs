@@ -85,6 +85,21 @@ pub enum Command {
         command: ProfileCommand,
     },
 
+    /// List configured custom endpoint models or query an OpenAI-compatible `/models` endpoint
+    Models {
+        /// OpenAI-compatible base URL to query (e.g. http://localhost:11434/v1)
+        #[arg(long)]
+        base_url: Option<String>,
+
+        /// Optional API key (or $ENV_VAR) when using --base-url
+        #[arg(long)]
+        api_key: Option<String>,
+
+        /// Query configured custom endpoints live via GET <baseUrl>/models
+        #[arg(long)]
+        refresh: bool,
+    },
+
     /// Display recent MCP tool calls and blocked attempts from the parent audit log
     Logs {
         /// Number of days of logs to inspect (default: 7)

@@ -4,7 +4,7 @@ use clap::Parser;
 use pi_kids::cli::{Cli, Command};
 use pi_kids::paths::AppPaths;
 use pi_kids::policy::Policy;
-use pi_kids::{doctor, launcher, logs, mcp_proxy, profile_cmd, setup};
+use pi_kids::{doctor, endpoint, launcher, logs, mcp_proxy, profile_cmd, setup};
 
 fn main() -> ExitCode {
     match try_main() {
@@ -71,6 +71,19 @@ fn try_main() -> anyhow::Result<ExitCode> {
         }
         Some(Command::Profile { command }) => {
             profile_cmd::run_profile(&paths, command)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Models {
+            base_url,
+            api_key,
+            refresh,
+        }) => {
+            endpoint::run_models_cmd(
+                &paths.agent_dir,
+                base_url.as_deref(),
+                api_key.as_deref(),
+                refresh,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Logs {

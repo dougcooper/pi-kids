@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde_json::{json, Map, Value};
 
+use crate::endpoint;
 use crate::launcher;
 use crate::paths::AppPaths;
 use crate::policy::{self, Policy, ResolvedPolicy};
@@ -267,14 +268,61 @@ fn configure_custom_endpoint(models_path: &Path) -> Result<Option<String>> {
         api_key.trim().to_string()
     };
 
-    let models_input = prompt_line(
-        "Model ID(s) on this endpoint (comma-separated, e.g. qwen2.5-coder:14b): ",
-    )?;
-    let model_ids: Vec<String> = models_input
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let model_ids: Vec<String> = if matches!(api, "openai-completions" | "openai-responses") {
+        println!("Checking {}/models for available models...", base_url.trim().trim_end_matches('/'));
+        match endpoint::fetch_endpoint_models(base_url.trim(), &api_key_value) {
+            Ok(discovered) if !discovered.is_empty() => {
+                let show_count = discovered.len().min(40);
+                println!("Found {} model(s):", discovered.len());
+                for (i, m) in discovered.iter().take(show_count).enumerate() {
+                    println!("  {:>3}) {m}", i + 1);
+                }
+                if discovered.len() > show_count {
+                    println!(
+                        "  ... and {} more (run `pi-kids models --base-url \"{}\"` to see all)",
+                        discovered.len() - show_count,
+                        base_url.trim()
+                    );
+                }
+                let sel = prompt_line(
+                    "Pick model(s) by number (e.g. 1, 1,3, 1-3, 'all') or type ID [default: 1]: ",
+                )?;
+                endpoint::parse_model_selection(&sel, &discovered)
+            }
+            Ok(_) => {
+                println!("[INFO] Endpoint returned an empty model list; enter model ID(s) manually.");
+                let models_input = prompt_line(
+                    "Model ID(s) on this endpoint (comma-separated, e.g. qwen2.5-coder:14b): ",
+                )?;
+                models_input
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            }
+            Err(err) => {
+                println!("[WARN] Could not auto-list models ({err}). Enter model ID(s) manually.");
+                let models_input = prompt_line(
+                    "Model ID(s) on this endpoint (comma-separated, e.g. qwen2.5-coder:14b): ",
+                )?;
+                models_input
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            }
+        }
+    } else {
+        let models_input = prompt_line(
+            "Model ID(s) on this endpoint (comma-separated, e.g. claude-sonnet-4-5): ",
+        )?;
+        models_input
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+
     if model_ids.is_empty() {
         println!("At least one model ID is required for a custom endpoint; cancelled.");
         return Ok(None);

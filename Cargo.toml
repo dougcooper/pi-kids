@@ -1,6 +1,6 @@
 [package]
 name = "pi-kids"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Safe, profile-driven Rust harness and MCP safety proxy wrapping pi-rust for kid-friendly game development"
 license = "MIT"

@@ -2,6 +2,7 @@ pub mod audit;
 pub mod cli;
 pub mod discovery;
 pub mod doctor;
+pub mod endpoint;
 pub mod guards;
 pub mod launcher;
 pub mod logs;
