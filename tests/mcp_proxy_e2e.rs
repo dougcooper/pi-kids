@@ -325,7 +325,7 @@ fn setup_non_interactive_and_doctor_work_with_custom_server() {
     // Non-interactive setup creates default roblox policy + managed agent-dir
     let setup_out = Command::new(pi_kids_bin())
         .env("PI_KIDS_HOME", tmp.path())
-        .args(["setup", "--non-interactive"])
+        .args(["setup", "--non-interactive", "--skip-pi-install"])
         .output()
         .unwrap();
     assert!(

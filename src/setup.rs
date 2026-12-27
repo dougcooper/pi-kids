@@ -16,6 +16,7 @@ pub fn run_setup(
     paths: &AppPaths,
     explicit_profile: Option<&str>,
     non_interactive: bool,
+    skip_pi_install: bool,
     create_shortcut: bool,
 ) -> Result<()> {
     let profile_name = explicit_profile.unwrap_or(profiles::DEFAULT_PROFILE);
@@ -50,12 +51,21 @@ pub fn run_setup(
     paths.ensure_dirs(&sandbox_dir)?;
     println!("[OK] Sandbox directory ready: {}", sandbox_dir.display());
 
-    // 2. Check for pi-rust / pi binary
+    // 2. Ensure pi-rust / pi binary is installed
     match launcher::discover_pi_binary(&policy.pi.binary) {
         Ok(bin) => println!("[OK] Found Pi binary: {}", bin.display()),
-        Err(_) => {
-            println!("[WARN] `pi` (pi-rust) is not installed yet.");
+        Err(_) if skip_pi_install => {
+            println!("[WARN] `pi` (pi-rust) is not installed (skipped via --skip-pi-install).");
             println!("       Install it with: {}", launcher::pi_rust_install_hint());
+        }
+        Err(_) => {
+            println!("[INFO] `pi` (pi-rust) not found — installing pi-rust automatically...");
+            match launcher::install_pi_rust() {
+                Ok(bin) => println!("[OK] Installed pi-rust: {}", bin.display()),
+                Err(err) => {
+                    println!("[WARN] Automatic pi-rust install failed: {err}");
+                }
+            }
         }
     }
 

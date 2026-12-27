@@ -15,20 +15,9 @@ A fast, cross-platform, profile-driven Rust harness and MCP safety proxy wrappin
 
 ## Install
 
-### 1. Install `pi-rust` (the fast Rust Pi coding agent)
-- **Windows (PowerShell):**
-  ```powershell
-  irm https://pi-rust.com/install.ps1 | iex
-  ```
-- **macOS / Linux:**
-  ```bash
-  curl -fsSL https://pi-rust.com/install.sh | sh
-  # or: brew install yannelli/tap/pi
-  ```
+Installing `pi-kids` automatically installs [`pi-rust`](https://pi-rust.com) if `pi` is not already present.
 
-### 2. Install `pi-kids`
-
-**Option A — Prebuilt binary via `cargo-dist` GitHub Releases (no Rust required):**
+**Option A — Prebuilt one-liner via GitHub Releases (no Rust required; installs both `pi-kids` and `pi-rust`):**
 - **Windows (PowerShell):**
   ```powershell
   irm https://github.com/dougcooper/pi-kids/releases/latest/download/install.ps1 | iex
@@ -38,12 +27,12 @@ A fast, cross-platform, profile-driven Rust harness and MCP safety proxy wrappin
   curl -fsSL https://github.com/dougcooper/pi-kids/releases/latest/download/install.sh | sh
   ```
 
-**Option B — Pure `cargo install` (anywhere Rust is installed; zero external runtime files):**
+**Option B — Pure `cargo install` (anywhere Rust is installed):**
 ```bash
-cargo install --path .
-# or from GitHub:
 cargo install --git https://github.com/dougcooper/pi-kids
+pi-kids setup
 ```
+`pi-kids setup` (and first launch of `pi-kids`) automatically installs `pi-rust` if it isn't already installed.
 
 ---
 

@@ -57,11 +57,15 @@ pub enum Command {
         upstream_args: Vec<String>,
     },
 
-    /// Interactive parent setup wizard (configures policy, auth, sandbox, and optional OS shortcut)
+    /// Interactive parent setup wizard (installs pi-rust if missing, configures policy, auth, sandbox, and optional OS shortcut)
     Setup {
         /// Skip interactive prompts and write defaults only
         #[arg(long)]
         non_interactive: bool,
+
+        /// Skip automatic installation of pi-rust if not found
+        #[arg(long)]
+        skip_pi_install: bool,
 
         /// Create a native desktop/app launcher shortcut (Windows Terminal .lnk, macOS .command, Linux .desktop)
         #[arg(long)]

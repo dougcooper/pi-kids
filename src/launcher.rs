@@ -112,6 +112,62 @@ pub fn pi_rust_install_hint() -> &'static str {
     }
 }
 
+/// Automatically download and install `pi-rust` using its official cross-platform installer,
+/// then return the discovered binary path.
+pub fn install_pi_rust() -> Result<PathBuf> {
+    println!("Installing pi-rust...");
+
+    let status = if cfg!(windows) {
+        Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "irm https://pi-rust.com/install.ps1 | iex",
+            ])
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .context("failed to run PowerShell to install pi-rust")?
+    } else {
+        Command::new("sh")
+            .args(["-c", "curl -fsSL https://pi-rust.com/install.sh | sh"])
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .context("failed to run shell installer for pi-rust")?
+    };
+
+    if !status.success() {
+        bail!(
+            "pi-rust installer exited with {status}. You can install it manually:\n  {}",
+            pi_rust_install_hint()
+        );
+    }
+
+    discover_pi_binary("").context(
+        "pi-rust installer finished, but `pi` was not found in PATH or standard install dirs. \
+Restart your terminal or set `pi.binary` in policy.toml.",
+    )
+}
+
+/// Discover `pi` or install `pi-rust` automatically if missing (unless `explicit` path was given).
+pub fn ensure_pi_binary(explicit: &str, auto_install: bool) -> Result<PathBuf> {
+    match discover_pi_binary(explicit) {
+        Ok(bin) => Ok(bin),
+        Err(err) => {
+            if auto_install && explicit.trim().is_empty() {
+                install_pi_rust()
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
 pub fn probe_pi_capabilities(pi_binary: &Path) -> PiCapabilities {
     let output = Command::new(pi_binary)
         .arg("--help")
@@ -149,9 +205,10 @@ pub fn build_launch_plan(
     resolved: &ResolvedPolicy,
     self_exe: &Path,
     extra_args: &[String],
+    auto_install_pi: bool,
 ) -> Result<LaunchPlan> {
     let provisioned = provision::provision_agent_dir(paths, resolved, self_exe)?;
-    let pi_binary = discover_pi_binary(&resolved.policy.pi.binary)?;
+    let pi_binary = ensure_pi_binary(&resolved.policy.pi.binary, auto_install_pi)?;
     let caps = probe_pi_capabilities(&pi_binary);
     let args = build_pi_args(&resolved.policy, &provisioned, &caps, extra_args);
     let env = build_sanitized_env(&resolved.policy, &provisioned);
@@ -358,7 +415,7 @@ pub fn run_launch(
     extra_args: &[String],
 ) -> Result<ExitCode> {
     let self_exe = env::current_exe().context("failed to determine current pi-kids binary path")?;
-    let plan = build_launch_plan(paths, resolved, &self_exe, extra_args)?;
+    let plan = build_launch_plan(paths, resolved, &self_exe, extra_args, !dry_run)?;
 
     if dry_run {
         println!("Pi Kids Launch Plan (dry run)");

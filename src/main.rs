@@ -52,12 +52,14 @@ fn try_main() -> anyhow::Result<ExitCode> {
         }
         Some(Command::Setup {
             non_interactive,
+            skip_pi_install,
             create_shortcut,
         }) => {
             setup::run_setup(
                 &paths,
                 cli.profile.as_deref(),
                 non_interactive,
+                skip_pi_install,
                 create_shortcut,
             )?;
             Ok(ExitCode::SUCCESS)
