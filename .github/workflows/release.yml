@@ -26,22 +26,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
+          - name: linux-x86_64
+            targets: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
+          - name: linux-arm64
+            targets: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
-          - target: aarch64-apple-darwin
+          - name: macos-universal
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
             os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
-          - target: x86_64-pc-windows-msvc
+          - name: windows-x86_64
+            targets: x86_64-pc-windows-msvc
             os: windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - name: Install cargo-dist (Unix)
         if: runner.os != 'Windows'
         run: |
@@ -53,11 +55,22 @@ jobs:
         run: |
           irm https://github.com/axodotdev/cargo-dist/releases/download/v0.28.0/cargo-dist-installer.ps1 | iex
           "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Build target artifacts
-        run: dist build --tag="${{ github.ref_name }}" --artifacts=local --target=${{ matrix.target }} --output-format=json
+      - name: Build target artifacts (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          for target in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
+            dist build --tag="${{ github.ref_name }}" --artifacts=local --target="$target" --output-format=json
+          done
+      - name: Build target artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($target in "${{ matrix.targets }}".Split(',')) {
+            dist build --tag="${{ github.ref_name }}" --artifacts=local --target=$target --output-format=json
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: artifacts-${{ matrix.target }}
+          name: artifacts-${{ matrix.name }}
           path: target/distrib/*
 
   build-global-artifacts:
