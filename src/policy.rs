@@ -259,8 +259,9 @@ impl Policy {
     /// 1. Explicit `--policy <path>`
     /// 2. Explicit `--profile <name>` (`<data_dir>/profiles/<name>.toml`, then built-in preset)
     /// 3. System read-only parent override (`/etc/pi-kids/policy.toml`, `%PROGRAMDATA%\PiKids\policy.toml`, etc.)
-    /// 4. User policy file (`<data_dir>/policy.toml`)
-    /// 5. Built-in default preset (`roblox`)
+    /// 4. Selected default profile in `<data_dir>/default-profile` (`profiles/<name>.toml` or built-in preset)
+    /// 5. Legacy user `<data_dir>/policy.toml`
+    /// 6. Built-in default preset (`roblox`)
     pub fn resolve(
         paths: &AppPaths,
         explicit_policy: Option<&Path>,
@@ -276,28 +277,7 @@ impl Policy {
         }
 
         if let Some(profile_name) = explicit_profile {
-            let custom_path = paths.profile_policy_path(profile_name);
-            if custom_path.exists() {
-                let policy = Self::load_file(&custom_path)?;
-                return Ok(ResolvedPolicy {
-                    policy,
-                    source_path: Some(custom_path.clone()),
-                    source_label: custom_path.display().to_string(),
-                });
-            }
-            if let Some(preset_toml) = profiles::builtin_profile_toml(profile_name) {
-                let policy = Self::from_toml_str(preset_toml)?;
-                return Ok(ResolvedPolicy {
-                    policy,
-                    source_path: None,
-                    source_label: format!("built-in preset '{profile_name}'"),
-                });
-            }
-            bail!(
-                "unknown profile '{profile_name}'. Available built-in profiles: {}. Or create {}",
-                profiles::BUILTIN_PROFILES.join(", "),
-                custom_path.display()
-            );
+            return Self::resolve_named_profile(paths, profile_name);
         }
 
         if let Some(sys_override) = &paths.system_policy_override {
@@ -309,6 +289,10 @@ impl Policy {
                     source_label: format!("system override {}", sys_override.display()),
                 });
             }
+        }
+
+        if let Some(default_name) = read_default_profile(paths) {
+            return Self::resolve_named_profile(paths, &default_name);
         }
 
         if paths.default_policy_file.exists() {
@@ -328,6 +312,29 @@ impl Policy {
             source_path: None,
             source_label: format!("built-in default preset '{}'", profiles::DEFAULT_PROFILE),
         })
+    }
+
+    pub fn resolve_named_profile(paths: &AppPaths, profile_name: &str) -> Result<ResolvedPolicy> {
+        let custom_path = paths.profile_policy_path(profile_name);
+        if custom_path.exists() {
+            let policy = Self::load_file(&custom_path)?;
+            return Ok(ResolvedPolicy {
+                policy,
+                source_path: Some(custom_path.clone()),
+                source_label: custom_path.display().to_string(),
+            });
+        }
+        if let Some(preset_toml) = profiles::builtin_profile_toml(profile_name) {
+            let policy = Self::from_toml_str(preset_toml)?;
+            return Ok(ResolvedPolicy {
+                policy,
+                source_path: None,
+                source_label: format!("built-in preset '{profile_name}'"),
+            });
+        }
+        bail!(
+            "unknown profile '{profile_name}'. Run `pi-kids profile list` to see available profiles, or create one with `pi-kids profile add {profile_name}`."
+        );
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -375,6 +382,19 @@ impl Policy {
         let preset = self.profile.system_prompt_preset.trim();
         Ok(profiles::builtin_prompt(preset).to_string())
     }
+}
+
+pub fn read_default_profile(paths: &AppPaths) -> Option<String> {
+    fs::read_to_string(&paths.default_profile_file)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn write_default_profile(paths: &AppPaths, profile_name: &str) -> Result<()> {
+    fs::create_dir_all(&paths.data_dir)?;
+    fs::write(&paths.default_profile_file, format!("{profile_name}\n"))
+        .with_context(|| format!("failed to write {}", paths.default_profile_file.display()))
 }
 
 /// Supports exact match or `*` glob wildcard.

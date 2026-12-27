@@ -57,16 +57,24 @@ pub fn run_doctor(
         );
     }
 
-    // 3. Managed auth or forwarded API key env
+    // 3. Managed auth / custom endpoints or forwarded API key env
     let auth_file = paths.agent_dir.join("auth.json");
+    let models_file = paths.agent_dir.join("models.json");
     let env_keys_present: Vec<&String> = policy
         .host
         .forward_env
         .iter()
         .filter(|k| env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false))
         .collect();
-    if auth_file.is_file() {
-        println!("[OK] Auth          : managed {}", auth_file.display());
+    if auth_file.is_file() || models_file.is_file() {
+        let mut sources = Vec::new();
+        if auth_file.is_file() {
+            sources.push(format!("{}", auth_file.display()));
+        }
+        if models_file.is_file() {
+            sources.push(format!("{} (custom endpoint)", models_file.display()));
+        }
+        println!("[OK] Auth / Models : {}", sources.join(", "));
     } else if !env_keys_present.is_empty() {
         println!(
             "[OK] Auth          : forwarded env {:?}",
@@ -74,8 +82,7 @@ pub fn run_doctor(
         );
     } else {
         println!(
-            "[WARN] Auth        : no {} and no forwarded API key env vars set (run `pi-kids setup`)",
-            auth_file.display()
+            "[WARN] Auth        : no auth.json, models.json, or forwarded API key env vars set (run `pi-kids setup`)"
         );
     }
 

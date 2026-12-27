@@ -62,11 +62,12 @@ pi-kids setup
 
 ---
 
-## Model & Auth Configuration
+## Model, Custom API Endpoints & Auth Configuration
 
 `pi-kids` keeps your son's Pi configuration completely separate from your own `~/.pi/agent`:
-- **Managed auth**: `pi-kids setup` writes API keys to `<data_dir>/agent/auth.json` (preserved across launches). For OAuth subscriptions, run `pi --agent-dir "<data_dir>/agent" auth login <provider>`. For local models (Ollama / LM Studio / llama.cpp), place a standard Pi `models.json` in `<data_dir>/agent/models.json`.
-- **Default model & cycling allowlist**: Set under `[pi]` in `policy.toml`:
+- **Built-in providers**: Run `pi-kids setup` and pick Anthropic, Google Gemini, OpenAI, or OpenRouter to store an API key in `<data_dir>/agent/auth.json` (or run `pi --agent-dir "<data_dir>/agent" auth login <provider>` for OAuth subscriptions).
+- **Custom API endpoints (Ollama, LM Studio, LiteLLM, OpenAI/Anthropic/Gemini-compatible proxies)**: Run `pi-kids setup` and choose **`5) Custom API endpoint`**. It prompts for the endpoint name, Base URL, API format (`openai-completions`, `openai-responses`, `anthropic-messages`, or `google-generative-ai`), API key (or blank for local servers), and model ID(s), then writes `<data_dir>/agent/models.json` and sets that model as the default automatically.
+- **Default AI model**: Format is `<provider>/<model>` (for example `anthropic/claude-sonnet-4-5`, `google/gemini-2.5-pro`, or `custom/qwen2.5-coder:14b`). You can change it in your profile TOML under `[pi]` or switch interactively inside Pi with `/model`:
   ```toml
   [pi]
   model = "anthropic/claude-sonnet-4-5"
@@ -76,34 +77,46 @@ pi-kids setup
 
 ---
 
-## Adding Other Game Engines or Sandbox Mode
+## Managing Profiles & Selecting the Default
 
-Everything is driven by `policy.toml` (or custom files in `<data_dir>/profiles/<name>.toml` launched via `pi-kids --profile <name>`):
+`pi-kids` ships with two built-in profiles (`roblox` as the initial default, and `sandbox` for local file-based games) and a built-in `profile` command:
 
-- **Local file-based games (HTML5 / Three.js / Love2D, no MCP):**
-  ```bash
-  pi-kids --profile sandbox
-  ```
-  Enables `read`, `write`, `edit`, `ls`, `find`, `grep` strictly jailed inside `PiKidsWorkspace` (still zero shell access).
+```bash
+# List all profiles (* marks the current default)
+pi-kids profile list
 
-- **Any other MCP engine (e.g. Godot or Unity):**
-  Add a `[mcp_servers.<name>]` block to `policy.toml` (or `profiles/godot.toml`):
-  ```toml
-  [profile]
-  name = "godot"
-  title = "Pi Kids — Godot Builder"
-  badge = "Safe Mode: Godot Only"
-  system_prompt_preset = "general"
+# Switch the default profile (used when running plain `pi-kids`)
+pi-kids profile use sandbox
+pi-kids profile use roblox
 
-  [mcp_servers.godot]
-  enabled = true
-  command = "godot-mcp"
-  args = ["--stdio"]
-  allow_unknown_tools = false
-  allowed_tools = ["list_scenes", "read_script", "write_script"]
-  blocked_tools = ["delete_*"]
-  custom_deny_patterns = ['OS\.execute\s*\(']
-  ```
+# Create a new editable custom profile (e.g. for Godot or Unity)
+pi-kids profile add godot --from sandbox --set-default
+
+# Show the exact TOML file path for the active (or named) profile
+pi-kids profile path
+pi-kids profile path godot
+
+# Launch a specific profile once without changing the default
+pi-kids --profile sandbox
+```
+
+To connect another MCP engine (like Godot or Unity), create a profile with `pi-kids profile add godot` and add a `[mcp_servers.<name>]` block to the generated TOML file:
+```toml
+[profile]
+name = "godot"
+title = "Pi Kids — Godot Builder"
+badge = "Safe Mode: Godot Only"
+system_prompt_preset = "general"
+
+[mcp_servers.godot]
+enabled = true
+command = "godot-mcp"
+args = ["--stdio"]
+allow_unknown_tools = false
+allowed_tools = ["list_scenes", "read_script", "write_script"]
+blocked_tools = ["delete_*"]
+custom_deny_patterns = ['OS\.execute\s*\(']
+```
 
 ---
 

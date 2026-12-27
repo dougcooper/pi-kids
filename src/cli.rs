@@ -79,6 +79,12 @@ pub enum Command {
         skip_mcp_probe: bool,
     },
 
+    /// Manage game-dev profiles (list, add custom profiles, and select the default)
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
+
     /// Display recent MCP tool calls and blocked attempts from the parent audit log
     Logs {
         /// Number of days of logs to inspect (default: 7)
@@ -96,5 +102,37 @@ pub enum Command {
         /// Maximum number of most recent entries to print
         #[arg(long, default_value_t = 50)]
         limit: usize,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProfileCommand {
+    /// List available built-in and custom profiles and show the current default
+    List,
+
+    /// Create a new editable profile in <data_dir>/profiles/<name>.toml
+    Add {
+        /// Profile name (letters, digits, '_', or '-')
+        name: String,
+
+        /// Starting template: built-in preset ("roblox" or "sandbox") or existing profile name
+        #[arg(long, default_value = "sandbox")]
+        from: String,
+
+        /// Immediately set the newly created profile as the default
+        #[arg(long)]
+        set_default: bool,
+    },
+
+    /// Select which profile `pi-kids` launches by default
+    Use {
+        /// Profile name to set as default (built-in or custom)
+        name: String,
+    },
+
+    /// Print the file path for a profile (defaults to the active default profile)
+    Path {
+        /// Optional profile name
+        name: Option<String>,
     },
 }

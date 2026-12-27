@@ -12,6 +12,7 @@ pub struct AppPaths {
     pub logs_dir: PathBuf,
     pub profiles_dir: PathBuf,
     pub default_policy_file: PathBuf,
+    pub default_profile_file: PathBuf,
     pub system_policy_override: Option<PathBuf>,
     pub default_sandbox_dir: PathBuf,
 }
@@ -46,6 +47,7 @@ impl AppPaths {
             logs_dir: data_dir.join("logs"),
             profiles_dir: data_dir.join("profiles"),
             default_policy_file: data_dir.join("policy.toml"),
+            default_profile_file: data_dir.join("default-profile"),
             system_policy_override,
             default_sandbox_dir,
             data_dir,

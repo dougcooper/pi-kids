@@ -322,7 +322,7 @@ fn setup_non_interactive_and_doctor_work_with_custom_server() {
     let tmp = tempfile::tempdir().unwrap();
     let mock_bin = mock_server_bin();
 
-    // Non-interactive setup creates default roblox policy + managed agent-dir
+    // Non-interactive setup creates default roblox profile + managed agent-dir
     let setup_out = Command::new(pi_kids_bin())
         .env("PI_KIDS_HOME", tmp.path())
         .args(["setup", "--non-interactive", "--skip-pi-install"])
@@ -333,8 +333,48 @@ fn setup_non_interactive_and_doctor_work_with_custom_server() {
         "setup stderr: {}",
         String::from_utf8_lossy(&setup_out.stderr)
     );
-    assert!(tmp.path().join("policy.toml").is_file());
+    assert!(tmp.path().join("profiles").join("roblox.toml").is_file());
+    assert!(tmp.path().join("default-profile").is_file());
     assert!(tmp.path().join("agent").join("extensions").join("kids-guard.ts").is_file());
+
+    // Profile add, use, list, path commands
+    let add_out = Command::new(pi_kids_bin())
+        .env("PI_KIDS_HOME", tmp.path())
+        .args(["profile", "add", "godot", "--from", "sandbox", "--set-default"])
+        .output()
+        .unwrap();
+    assert!(
+        add_out.status.success(),
+        "profile add stderr: {}",
+        String::from_utf8_lossy(&add_out.stderr)
+    );
+    assert!(tmp.path().join("profiles").join("godot.toml").is_file());
+
+    let list_out = Command::new(pi_kids_bin())
+        .env("PI_KIDS_HOME", tmp.path())
+        .args(["profile", "list"])
+        .output()
+        .unwrap();
+    assert!(list_out.status.success());
+    let list_text = String::from_utf8_lossy(&list_out.stdout);
+    assert!(list_text.contains("*  godot"), "list output:\n{list_text}");
+    assert!(list_text.contains("roblox"));
+    assert!(list_text.contains("sandbox"));
+
+    let use_out = Command::new(pi_kids_bin())
+        .env("PI_KIDS_HOME", tmp.path())
+        .args(["profile", "use", "roblox"])
+        .output()
+        .unwrap();
+    assert!(use_out.status.success());
+
+    let path_out = Command::new(pi_kids_bin())
+        .env("PI_KIDS_HOME", tmp.path())
+        .args(["profile", "path"])
+        .output()
+        .unwrap();
+    assert!(path_out.status.success());
+    assert!(String::from_utf8_lossy(&path_out.stdout).contains("roblox.toml"));
 
     // Doctor with custom policy pointing at mock server passes live MCP probe!
     let custom_policy = tmp.path().join("test-doctor.toml");

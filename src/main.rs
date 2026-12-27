@@ -4,7 +4,7 @@ use clap::Parser;
 use pi_kids::cli::{Cli, Command};
 use pi_kids::paths::AppPaths;
 use pi_kids::policy::Policy;
-use pi_kids::{doctor, launcher, logs, mcp_proxy, setup};
+use pi_kids::{doctor, launcher, logs, mcp_proxy, profile_cmd, setup};
 
 fn main() -> ExitCode {
     match try_main() {
@@ -68,6 +68,10 @@ fn try_main() -> anyhow::Result<ExitCode> {
             let resolved =
                 Policy::resolve(&paths, cli.policy.as_deref(), cli.profile.as_deref())?;
             doctor::run_doctor(&paths, &resolved, skip_mcp_probe)
+        }
+        Some(Command::Profile { command }) => {
+            profile_cmd::run_profile(&paths, command)?;
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Logs {
             days,

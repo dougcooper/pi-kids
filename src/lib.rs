@@ -8,6 +8,7 @@ pub mod logs;
 pub mod mcp_proxy;
 pub mod paths;
 pub mod policy;
+pub mod profile_cmd;
 pub mod profiles;
 pub mod provision;
 pub mod setup;
