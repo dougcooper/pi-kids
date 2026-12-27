@@ -1,0 +1,13 @@
+pub mod audit;
+pub mod cli;
+pub mod discovery;
+pub mod doctor;
+pub mod guards;
+pub mod launcher;
+pub mod logs;
+pub mod mcp_proxy;
+pub mod paths;
+pub mod policy;
+pub mod profiles;
+pub mod provision;
+pub mod setup;

@@ -1,0 +1,82 @@
+[profile]
+name = "roblox"
+title = "Pi Kids — Roblox Game Builder"
+badge = "Safe Mode: Roblox Studio Only"
+system_prompt_preset = "roblox"
+system_prompt_file = ""
+
+[pi]
+# Optional explicit path to pi-rust / pi executable (auto-discovered if empty)
+binary = ""
+# Optional default model pattern, e.g. "anthropic/claude-sonnet-4-5" or "google/gemini-2.5-pro"
+model = ""
+# Optional model allowlist passed via --models to control Ctrl+P cycling
+models = []
+thinking = "medium"
+
+[host]
+# "disabled" (zero host filesystem tools) or "sandbox_only" (read/write/edit jailed to sandbox_dir)
+filesystem_mode = "disabled"
+# Optional override; defaults to ~/Documents/PiKidsWorkspace (or ~/PiKidsWorkspace on Linux)
+sandbox_dir = ""
+# Host environment variables forwarded to Pi (in addition to minimal OS vars)
+forward_env = [
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "OPENROUTER_API_KEY",
+]
+
+[mcp_servers.roblox_studio]
+enabled = true
+description = "Roblox Studio live place editor, Luau script tools, and playtest automation"
+# Built-in discovery adapter ("roblox_studio") or leave empty and set command/args directly
+discovery = "roblox_studio"
+command = ""
+args = []
+allow_unknown_tools = false
+max_calls_per_minute = 60
+content_guards = ["luau"]
+custom_deny_patterns = []
+
+allowed_tools = [
+  "script_read",
+  "multi_edit",
+  "script_search",
+  "script_grep",
+  "execute_luau",
+  "search_game_tree",
+  "inspect_instance",
+  "start_stop_play",
+  "get_studio_state",
+  "get_console_output",
+  "wait_job_finished",
+  "screen_capture",
+  "user_keyboard_input",
+  "user_mouse_input",
+  "character_navigation",
+  "list_roblox_studios",
+  "set_active_studio",
+  "save_place",
+  "search_asset",
+  "generate_mesh",
+  "generate_material",
+  "generate_animation",
+  "generate_procedural_model",
+]
+
+blocked_tools = [
+  "open_cloud_invoke",
+  "http_get",
+  "upload_image",
+  "store_image",
+  "subagent",
+  "submit_feedback",
+]
+
+[guards.luau]
+block_http_service = true
+block_numeric_require = true
+block_loadstring = true
+block_root_clear_all = true
+guarded_tools = ["execute_luau", "multi_edit"]

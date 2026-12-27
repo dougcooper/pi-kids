@@ -1,0 +1,36 @@
+[package]
+name = "pi-kids"
+version = "0.1.0"
+edition = "2021"
+description = "Safe, profile-driven Rust harness and MCP safety proxy wrapping pi-rust for kid-friendly game development"
+license = "MIT"
+repository = "https://github.com/dougcooper/pi-kids"
+readme = "README.md"
+keywords = ["pi", "mcp", "roblox", "sandbox", "kids"]
+categories = ["command-line-utilities", "development-tools"]
+
+[lib]
+name = "pi_kids"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pi-kids"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
