@@ -34,10 +34,17 @@ pub fn provision_agent_dir(
     let canonical_sandbox = fs::canonicalize(&sandbox_dir).unwrap_or_else(|_| sandbox_dir.clone());
     let agent_dir = &paths.agent_dir;
 
-    let extensions_dir = agent_dir.join("extensions");
+    let runtime_dir = paths.data_dir.join("runtime");
     let themes_dir = agent_dir.join("themes");
-    fs::create_dir_all(&extensions_dir)?;
+    fs::create_dir_all(&runtime_dir)?;
     fs::create_dir_all(&themes_dir)?;
+
+    // Remove any auto-discovered `<agent_dir>/extensions/` directory so kids-guard.ts
+    // isn't listed as a toggleable extension in `pi-rust`'s `/extensions` UI.
+    let legacy_ext_dir = agent_dir.join("extensions");
+    if legacy_ext_dir.exists() {
+        let _ = fs::remove_dir_all(&legacy_ext_dir);
+    }
 
     // 1. settings.json
     let default_tools: Value = match policy.host.filesystem_mode {
@@ -49,10 +56,11 @@ pub fn provision_agent_dir(
         "defaultTools": default_tools,
         "defaultProjectTrust": "never",
         "shellPath": "__PI_KIDS_SHELL_DISABLED__",
+        "autoEnableCodemode": false,
         "theme": "pi-kids"
     });
     let settings_path = agent_dir.join("settings.json");
-    write_pretty_json(&settings_path, &settings)?;
+    write_locked_json(&settings_path, &settings)?;
 
     // 2. mcp.json (dynamically generated for every enabled [mcp_servers.<name>])
     let mut mcp_servers = Map::new();
@@ -108,9 +116,9 @@ pub fn provision_agent_dir(
         "mcpServers": Value::Object(mcp_servers)
     });
     let mcp_config_path = agent_dir.join("mcp.json");
-    write_pretty_json(&mcp_config_path, &mcp_json)?;
+    write_locked_json(&mcp_config_path, &mcp_json)?;
 
-    // 3. extensions/kids-guard.ts with embedded runtime config
+    // 3. runtime/kids-guard.ts (outside <agent_dir>/extensions/) with embedded runtime config
     let mut allowed_servers: Vec<String> = policy
         .enabled_mcp_servers()
         .into_iter()
@@ -129,9 +137,8 @@ pub fn provision_agent_dir(
         "profileBadge": policy.profile.badge,
     });
     let rendered_guard = render_kids_guard_ts(&guard_config)?;
-    let extension_path = extensions_dir.join("kids-guard.ts");
-    fs::write(&extension_path, rendered_guard)
-        .with_context(|| format!("failed to write {}", extension_path.display()))?;
+    let extension_path = runtime_dir.join("kids-guard.ts");
+    write_locked_text(&extension_path, &rendered_guard)?;
 
     // 4. themes/pi-kids.json
     let theme_path = themes_dir.join("pi-kids.json");
@@ -158,7 +165,7 @@ pub fn provision_agent_dir(
         "app.session.deleteNoninvasive": []
     });
     let keybindings_path = agent_dir.join("keybindings.json");
-    write_pretty_json(&keybindings_path, &keybindings)?;
+    write_locked_json(&keybindings_path, &keybindings)?;
 
     Ok(ProvisionedAgent {
         agent_dir: agent_dir.clone(),
@@ -191,9 +198,30 @@ fn render_kids_guard_ts(config_json: &Value) -> Result<String> {
     Ok(out)
 }
 
-fn write_pretty_json(path: &Path, value: &Value) -> Result<()> {
+fn write_locked_json(path: &Path, value: &Value) -> Result<()> {
     let content = serde_json::to_string_pretty(value)?;
-    fs::write(path, content).with_context(|| format!("failed to write {}", path.display()))
+    write_locked_text(path, &content)
+}
+
+/// Write a managed config/runtime file and mark it read-only so Pi's TUI dialogs
+/// (`/settings`, `/extensions`) cannot overwrite or persist changes to it.
+fn write_locked_text(path: &Path, content: &str) -> Result<()> {
+    if path.exists() {
+        if let Ok(meta) = fs::metadata(path) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(path, perms);
+            }
+        }
+    }
+    fs::write(path, content).with_context(|| format!("failed to write {}", path.display()))?;
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        perms.set_readonly(true);
+        let _ = fs::set_permissions(path, perms);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -217,12 +245,20 @@ mod tests {
             source_label: "preset".into(),
         };
 
+        let _ =
+            provision_agent_dir(&paths, &resolved, Path::new("/usr/local/bin/pi-kids")).unwrap();
+        // Re-provisioning over read-only managed files must also succeed cleanly
         let provisioned =
             provision_agent_dir(&paths, &resolved, Path::new("/usr/local/bin/pi-kids")).unwrap();
 
         assert!(provisioned.settings_path.is_file());
         assert!(provisioned.mcp_config_path.is_file());
         assert!(provisioned.extension_path.is_file());
+        assert!(!paths.agent_dir.join("extensions").exists());
+        assert!(fs::metadata(&provisioned.settings_path)
+            .unwrap()
+            .permissions()
+            .readonly());
         assert!(provisioned.theme_path.is_file());
         assert!(provisioned.system_prompt_path.is_file());
 

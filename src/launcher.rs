@@ -401,6 +401,9 @@ pub fn build_sanitized_env_from(
     out.insert("PI_KIDS_PROFILE_TITLE".into(), policy.profile.title.clone());
     out.insert("PI_KIDS_PROFILE_BADGE".into(), policy.profile.badge.clone());
     out.insert("PI_SKIP_VERSION_CHECK".into(), "1".into());
+    // Disable pi-rust marketplace browsing/downloads & startup update checks
+    out.insert("PI_OFFLINE".into(), "1".into());
+    out.insert("PI_MARKETPLACE_URL".into(), "http://127.0.0.1:0".into());
 
     out
 }

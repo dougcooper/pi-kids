@@ -335,7 +335,8 @@ fn setup_non_interactive_and_doctor_work_with_custom_server() {
     );
     assert!(tmp.path().join("profiles").join("roblox.toml").is_file());
     assert!(tmp.path().join("default-profile").is_file());
-    assert!(tmp.path().join("agent").join("extensions").join("kids-guard.ts").is_file());
+    assert!(tmp.path().join("runtime").join("kids-guard.ts").is_file());
+    assert!(!tmp.path().join("agent").join("extensions").exists());
 
     // Profile add, use, list, path commands
     let add_out = Command::new(pi_kids_bin())
