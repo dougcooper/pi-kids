@@ -445,6 +445,8 @@ pub fn run_launch(
         return Ok(ExitCode::SUCCESS);
     }
 
+    let _lock_guard = provision::AgentLockGuard::capture(&plan.provisioned.agent_dir)?;
+
     let mut cmd = Command::new(&plan.pi_binary);
     cmd.args(&plan.args)
         .current_dir(&plan.cwd)

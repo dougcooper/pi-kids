@@ -409,9 +409,11 @@ fn configure_builtin_provider_key(
         }),
     );
 
-    fs::write(auth_path, serde_json::to_string_pretty(&Value::Object(root))?)?;
-    restrict_file_permissions(auth_path);
-    println!("[OK] Saved '{provider}' credential reference to {}", auth_path.display());
+    provision::write_locked_secret_json(auth_path, &Value::Object(root))?;
+    println!(
+        "[OK] Saved '{provider}' credential reference to {}",
+        auth_path.display()
+    );
     Ok(())
 }
 
@@ -558,11 +560,7 @@ pub fn save_custom_endpoint(
 
     root.insert("providers".to_string(), Value::Object(providers));
 
-    fs::write(
-        models_path,
-        serde_json::to_string_pretty(&Value::Object(root))?,
-    )?;
-    restrict_file_permissions(models_path);
+    provision::write_locked_secret_json(models_path, &Value::Object(root))?;
     Ok(())
 }
 
@@ -659,15 +657,6 @@ fn prompt_manual_default_model(
         Ok(Some(trimmed.to_string()))
     }
 }
-
-#[cfg(unix)]
-fn restrict_file_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn restrict_file_permissions(_path: &Path) {}
 
 fn create_os_shortcut(self_exe: &Path, title: &str) -> Result<String> {
     #[cfg(target_os = "windows")]
@@ -773,5 +762,6 @@ mod tests {
             "anthropic-messages"
         );
         assert_eq!(parsed["providers"]["my-proxy"]["apiKey"], "$PROXY_KEY");
+        assert!(fs::metadata(&models_path).unwrap().permissions().readonly());
     }
 }
