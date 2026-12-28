@@ -24,3 +24,34 @@ pub fn builtin_prompt(preset: &str) -> &'static str {
         _ => PROMPT_GENERAL_MD,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn embedded_theme_has_no_unresolved_variable_references() {
+        let theme: Value = serde_json::from_str(KIDS_THEME_JSON).expect("valid JSON");
+        let vars = theme["vars"].as_object().expect("vars object");
+
+        for section in ["colors", "export"] {
+            if let Some(map) = theme.get(section).and_then(Value::as_object) {
+                for (token, val) in map {
+                    if let Some(s) = val.as_str() {
+                        let is_literal = s.is_empty()
+                            || s.starts_with('#')
+                            || s.starts_with("okhsl(")
+                            || s.starts_with("oklch(");
+                        if !is_literal {
+                            assert!(
+                                vars.contains_key(s),
+                                "theme {section}.{token} references undefined var '{s}'"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

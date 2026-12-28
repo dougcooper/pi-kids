@@ -22,10 +22,10 @@ interface PiKidsConfig {
 const CONFIG: PiKidsConfig = /*__PI_KIDS_CONFIG__*/ {
   fsMode: "disabled",
   sandboxDir: "",
-  allowedMcpServers: ["roblox_studio"],
-  profileName: "roblox",
-  profileTitle: "Pi Kids — Roblox Game Builder",
-  profileBadge: "Safe Mode: Roblox Studio Only",
+  allowedMcpServers: [],
+  profileName: "default",
+  profileTitle: "Pi Kids",
+  profileBadge: "Safe Mode",
 };
 
 const ALWAYS_BLOCKED_TOOLS = new Set(["bash", "powershell", "codemode"]);
@@ -269,20 +269,28 @@ export default function (pi: any) {
     };
   });
 
-  // 3. Kid-friendly TUI header & simplified footer
+  // 3. Kid-friendly TUI header & simplified footer (shows the loaded profile dynamically)
   pi.on("session_start", async (_event: any, ctx: any) => {
     if (!ctx?.hasUI) return;
+
+    const mcpSummary =
+      CONFIG.allowedMcpServers.length > 0 ? CONFIG.allowedMcpServers.join(", ") : "none";
+    const fsSummary = CONFIG.fsMode === "sandbox_only" ? "sandbox only" : "locked";
 
     if (ctx.ui?.setHeader) {
       ctx.ui.setHeader((_tui: any, theme: any) => ({
         render(_width: number): string[] {
-          const title = theme.fg("accent", `★ ${CONFIG.profileTitle}`);
-          const badge = theme.fg("success", `  [${CONFIG.profileBadge}]`);
-          const tips = theme.fg(
+          const title = theme.fg("accent", `★ Pi Kids`);
+          const profileTag = theme.fg("success", `  [Profile: ${CONFIG.profileName}]`);
+          const safety = theme.fg(
             "muted",
-            "  Try typing what you want to build, or use /help, /idea, /status, /undo"
+            `  Safe Mode • Host Files: ${fsSummary} • MCP: ${mcpSummary}`
           );
-          return ["", `${title}${badge}`, tips, ""];
+          const tips = theme.fg(
+            "dim",
+            "  Type what you want to build, or try /help, /idea, /status, /undo"
+          );
+          return ["", `${title}${profileTag}`, safety, tips, ""];
         },
         invalidate() {},
       }));
@@ -292,7 +300,7 @@ export default function (pi: any) {
       ctx.ui.setFooter((_tui: any, theme: any) => ({
         invalidate() {},
         render(width: number): string[] {
-          const left = `★ ${CONFIG.profileBadge}`;
+          const left = `★ Pi Kids • Profile: ${CONFIG.profileName} • Safe Mode`;
           const right = ctx?.model?.id ? `${ctx.model.id}` : "Pi Kids";
           const gap = Math.max(1, width - left.length - right.length);
           const line = `${theme.fg("accent", left)}${" ".repeat(gap)}${theme.fg("dim", right)}`;
@@ -307,7 +315,7 @@ export default function (pi: any) {
     description: "Show friendly Pi Kids game-building tips and commands",
     handler: async (_args: any, ctx: any) => {
       const msg = [
-        `${CONFIG.profileTitle}`,
+        `Pi Kids (Profile: ${CONFIG.profileName})`,
         "Commands: /help  /idea  /status  /undo  /new",
         "Try asking: 'Make a glowing jump pad', 'Add a coin counter', or 'Why did my script error?'",
       ].join("\n");

@@ -65,32 +65,44 @@ pub fn run_setup(
     println!("[OK] Sandbox directory ready: {}", sandbox_dir.display());
 
     // 2. Ensure pi-rust / pi binary is installed
-    match launcher::discover_pi_binary(&policy.pi.binary) {
-        Ok(bin) => println!("[OK] Found Pi binary: {}", bin.display()),
+    let discovered_pi = match launcher::discover_pi_binary(&policy.pi.binary) {
+        Ok(bin) => {
+            println!("[OK] Found Pi binary: {}", bin.display());
+            Some(bin)
+        }
         Err(_) if skip_pi_install => {
             println!("[WARN] `pi` (pi-rust) is not installed (skipped via --skip-pi-install).");
             println!("       Install it with: {}", launcher::pi_rust_install_hint());
+            None
         }
         Err(_) => {
             println!("[INFO] `pi` (pi-rust) not found — installing pi-rust automatically...");
             match launcher::install_pi_rust() {
-                Ok(bin) => println!("[OK] Installed pi-rust: {}", bin.display()),
+                Ok(bin) => {
+                    println!("[OK] Installed pi-rust: {}", bin.display());
+                    Some(bin)
+                }
                 Err(err) => {
                     println!("[WARN] Automatic pi-rust install failed: {err}");
+                    None
                 }
             }
         }
-    }
+    };
 
     let self_exe = env::current_exe().context("failed to determine current executable path")?;
 
     // 3. Optional interactive provider/endpoint + default model configuration
     if !non_interactive {
         match configure_provider_interactive(&paths.agent_dir, &self_exe) {
-            Ok(suggested_model) => {
-                if let Err(err) =
-                    configure_model_interactive(&mut policy, &profile_path, suggested_model.as_deref())
-                {
+            Ok(outcome) => {
+                if let Err(err) = configure_model_interactive(
+                    &mut policy,
+                    &profile_path,
+                    &paths.agent_dir,
+                    discovered_pi.as_deref(),
+                    &outcome,
+                ) {
                     if !is_user_cancel(&err) {
                         return Err(err);
                     }
@@ -164,8 +176,16 @@ fn is_user_cancel(err: &anyhow::Error) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Default)]
+struct ProviderSetupOutcome {
+    /// Provider ID just configured (e.g. "opencode-go", "anthropic", "custom")
+    provider_id: Option<String>,
+    /// Explicit pre-picked `<provider>/<model>` (e.g. from custom endpoint MultiSelect)
+    suggested_model: Option<String>,
+}
+
 /// Interactive provider / custom API endpoint configuration powered by `inquire`.
-fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<Option<String>> {
+fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<ProviderSetupOutcome> {
     let auth_path = agent_dir.join("auth.json");
     let models_path = agent_dir.join("models.json");
     let has_existing = auth_path.is_file() || models_path.is_file();
@@ -181,7 +201,7 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<O
             .with_default(false)
             .prompt()?;
         if !proceed {
-            return Ok(None);
+            return Ok(ProviderSetupOutcome::default());
         }
     }
 
@@ -202,36 +222,62 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<O
     match picked {
         "Anthropic (Claude)" => {
             configure_builtin_provider_key(&auth_path, "anthropic", self_exe)?;
-            Ok(Some("anthropic/claude-sonnet-4-5".to_string()))
+            Ok(ProviderSetupOutcome {
+                provider_id: Some("anthropic".to_string()),
+                suggested_model: Some("anthropic/claude-sonnet-4-5".to_string()),
+            })
         }
         "Google (Gemini)" => {
             configure_builtin_provider_key(&auth_path, "google", self_exe)?;
-            Ok(Some("google/gemini-2.5-pro".to_string()))
+            Ok(ProviderSetupOutcome {
+                provider_id: Some("google".to_string()),
+                suggested_model: Some("google/gemini-2.5-pro".to_string()),
+            })
         }
         "OpenAI (GPT)" => {
             configure_builtin_provider_key(&auth_path, "openai", self_exe)?;
-            Ok(Some("openai/gpt-4o".to_string()))
+            Ok(ProviderSetupOutcome {
+                provider_id: Some("openai".to_string()),
+                suggested_model: Some("openai/gpt-4o".to_string()),
+            })
         }
         "OpenRouter" => {
             configure_builtin_provider_key(&auth_path, "openrouter", self_exe)?;
-            Ok(Some("openrouter/anthropic/claude-sonnet-4-5".to_string()))
+            Ok(ProviderSetupOutcome {
+                provider_id: Some("openrouter".to_string()),
+                suggested_model: Some("openrouter/anthropic/claude-sonnet-4-5".to_string()),
+            })
         }
         "OpenCode Zen (opencode)" => {
             configure_builtin_provider_key(&auth_path, "opencode", self_exe)?;
-            Ok(Some("opencode/".to_string()))
+            Ok(ProviderSetupOutcome {
+                provider_id: Some("opencode".to_string()),
+                suggested_model: None,
+            })
         }
         "OpenCode Go (opencode-go)" => {
             configure_builtin_provider_key(&auth_path, "opencode-go", self_exe)?;
-            Ok(Some("opencode-go/".to_string()))
+            Ok(ProviderSetupOutcome {
+                provider_id: Some("opencode-go".to_string()),
+                suggested_model: None,
+            })
         }
         "Custom API endpoint (Omarchy local AI, Ollama, LM Studio, LiteLLM, proxy)" => {
-            configure_custom_endpoint(&models_path, self_exe)
+            let suggested = configure_custom_endpoint(&models_path, self_exe)?;
+            let provider_id = suggested
+                .as_deref()
+                .and_then(|s| s.split('/').next())
+                .map(|s| s.to_string());
+            Ok(ProviderSetupOutcome {
+                provider_id,
+                suggested_model: suggested,
+            })
         }
         _ => {
             println!(
                 "Skipping provider setup. Re-run `pi-kids setup` anytime to configure a provider."
             );
-            Ok(None)
+            Ok(ProviderSetupOutcome::default())
         }
     }
 }
@@ -523,33 +569,95 @@ pub fn save_custom_endpoint(
 fn configure_model_interactive(
     policy: &mut Policy,
     profile_path: &Path,
-    suggested: Option<&str>,
+    agent_dir: &Path,
+    pi_binary: Option<&Path>,
+    outcome: &ProviderSetupOutcome,
 ) -> Result<()> {
     println!();
+
+    // Try fetching available models from Pi's own catalog for the chosen (or all authenticated) provider(s)
+    let catalog_models: Vec<String> = match pi_binary {
+        Some(bin) => endpoint::list_pi_catalog_models(bin, agent_dir, outcome.provider_id.as_deref())
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+
+    const MANUAL_OPTION: &str = "(Enter model manually)";
+    const KEEP_OPTION: &str = "(Keep current / decide later)";
+
+    let chosen: Option<String> = if !catalog_models.is_empty() {
+        let mut options = catalog_models;
+        options.push(MANUAL_OPTION.to_string());
+        options.push(KEEP_OPTION.to_string());
+
+        let starting_cursor = outcome
+            .suggested_model
+            .as_deref()
+            .and_then(|s| options.iter().position(|o| o == s))
+            .or_else(|| {
+                if !policy.pi.model.is_empty() {
+                    options.iter().position(|o| o == &policy.pi.model)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+
+        let selected = Select::new(
+            "Select the default AI model (type to filter, Enter to confirm):",
+            options,
+        )
+        .with_starting_cursor(starting_cursor)
+        .prompt()?;
+
+        if selected == KEEP_OPTION {
+            None
+        } else if selected == MANUAL_OPTION {
+            prompt_manual_default_model(policy, outcome.suggested_model.as_deref())?
+        } else {
+            Some(selected)
+        }
+    } else {
+        prompt_manual_default_model(policy, outcome.suggested_model.as_deref())?
+    };
+
+    if let Some(model) = chosen {
+        if !model.is_empty() && model != policy.pi.model {
+            policy.pi.model = model;
+            let updated = toml::to_string_pretty(policy)?;
+            fs::write(profile_path, updated)?;
+            println!(
+                "[OK] Default AI model set to '{}' in {}",
+                policy.pi.model,
+                profile_path.display()
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn prompt_manual_default_model(
+    policy: &Policy,
+    suggested: Option<&str>,
+) -> Result<Option<String>> {
     let default_val = suggested
         .map(|s| s.to_string())
         .unwrap_or_else(|| policy.pi.model.clone());
 
-    let mut prompt = Text::new("Default AI model (<provider>/<model>, leave blank to pick with /model):")
-        .with_help_message("Examples: anthropic/claude-sonnet-4-5, google/gemini-2.5-pro, custom/my-model");
+    let mut prompt = Text::new("Default AI model (<provider>/<model>, leave blank to skip):")
+        .with_help_message("Examples: opencode-go/claude-haiku-5-5, anthropic/claude-sonnet-4-5, google/gemini-2.5-pro");
     if !default_val.is_empty() {
         prompt = prompt.with_default(&default_val);
     }
 
     let answer = prompt.prompt()?;
     let trimmed = answer.trim();
-    if !trimmed.is_empty() && trimmed != policy.pi.model {
-        policy.pi.model = trimmed.to_string();
-        let updated = toml::to_string_pretty(policy)?;
-        fs::write(profile_path, updated)?;
-        println!(
-            "[OK] Default AI model set to '{}' in {}",
-            policy.pi.model,
-            profile_path.display()
-        );
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed.to_string()))
     }
-
-    Ok(())
 }
 
 #[cfg(unix)]

@@ -1,7 +1,7 @@
 [profile]
 name = "sandbox"
-title = "Pi Kids — Game Dev Sandbox"
-badge = "Safe Mode: Sandbox Folder Only"
+title = "Pi Kids"
+badge = "Safe Mode"
 system_prompt_preset = "general"
 system_prompt_file = ""
 

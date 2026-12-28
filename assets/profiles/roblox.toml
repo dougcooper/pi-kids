@@ -1,7 +1,7 @@
 [profile]
 name = "roblox"
-title = "Pi Kids — Roblox Game Builder"
-badge = "Safe Mode: Roblox Studio Only"
+title = "Pi Kids"
+badge = "Safe Mode"
 system_prompt_preset = "roblox"
 system_prompt_file = ""
 

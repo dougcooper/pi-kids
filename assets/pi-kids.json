@@ -12,13 +12,14 @@
     "red": "#fb7185",
     "yellow": "#facc15",
     "purple": "#c084fc",
-    "tealBg": "#103240"
+    "tealBg": "#103240",
+    "borderMuted": "#335463"
   },
   "colors": {
     "accent": "teal",
     "border": "tealDark",
     "borderAccent": "teal",
-    "borderMuted": "#335463",
+    "borderMuted": "borderMuted",
     "success": "green",
     "error": "red",
     "warning": "yellow",

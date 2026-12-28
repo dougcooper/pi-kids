@@ -181,6 +181,68 @@ fn push_unique(vec: &mut Vec<String>, item: &str) {
     }
 }
 
+use crate::launcher;
+
+/// Query Pi's built-in catalog (`pi --agent-dir <dir> --offline --no-mcp --list-models [filter]`)
+/// and return `<provider>/<model>` entries (optionally restricted to exact `provider_filter`).
+pub fn list_pi_catalog_models(
+    pi_binary: &Path,
+    agent_dir: &Path,
+    provider_filter: Option<&str>,
+) -> Result<Vec<String>> {
+    let mut cmd = Command::new(pi_binary);
+    cmd.args([
+        "--agent-dir",
+        &agent_dir.to_string_lossy(),
+        "--offline",
+        "--no-mcp",
+        "--list-models",
+    ]);
+    if let Some(p) = provider_filter {
+        if !p.trim().is_empty() {
+            cmd.arg(p.trim());
+        }
+    }
+
+    let output = cmd
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("failed to run {} --list-models", pi_binary.display()))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_pi_list_models_table(&stdout, provider_filter))
+}
+
+/// Parse Pi's `--list-models` table output into `<provider>/<model>` strings.
+pub fn parse_pi_list_models_table(stdout: &str, exact_provider: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut cols = trimmed.split_whitespace();
+        let (Some(provider), Some(model)) = (cols.next(), cols.next()) else {
+            continue;
+        };
+        if provider.eq_ignore_ascii_case("provider") && model.eq_ignore_ascii_case("model") {
+            continue;
+        }
+        // Skip prose lines like "No models available..." or "Warning: ..."
+        if provider.ends_with(':') || provider.eq_ignore_ascii_case("no") || model == "models" {
+            continue;
+        }
+        if let Some(expected) = exact_provider {
+            if !provider.eq_ignore_ascii_case(expected.trim()) {
+                continue;
+            }
+        }
+        let full = format!("{provider}/{model}");
+        push_unique(&mut out, &full);
+    }
+    out
+}
+
 /// CLI handler for `pi-kids models`.
 pub fn run_models_cmd(
     agent_dir: &Path,
@@ -202,56 +264,65 @@ pub fn run_models_cmd(
         return Ok(());
     }
 
+    let mut printed_any = false;
     let models_path = agent_dir.join("models.json");
-    if !models_path.is_file() {
-        println!(
-            "No custom endpoints configured yet ({} does not exist).",
-            models_path.display()
-        );
-        println!("Run `pi-kids setup` (option 5) or `pi-kids models --base-url <URL>` to query an endpoint.");
-        return Ok(());
-    }
+    if models_path.is_file() {
+        let raw = std::fs::read_to_string(&models_path)?;
+        let parsed: Value = serde_json::from_str(&raw)?;
+        if let Some(providers) = parsed.get("providers").and_then(Value::as_object) {
+            for (name, cfg) in providers {
+                printed_any = true;
+                let url = cfg.get("baseUrl").and_then(Value::as_str).unwrap_or("");
+                let api = cfg.get("api").and_then(Value::as_str).unwrap_or("");
+                let key = cfg.get("apiKey").and_then(Value::as_str).unwrap_or("");
+                println!("Custom endpoint '{name}' ({api} @ {url}):");
 
-    let raw = std::fs::read_to_string(&models_path)?;
-    let parsed: Value = serde_json::from_str(&raw)?;
-    let Some(providers) = parsed.get("providers").and_then(Value::as_object) else {
-        println!("No providers found in {}.", models_path.display());
-        return Ok(());
-    };
-
-    for (name, cfg) in providers {
-        let url = cfg.get("baseUrl").and_then(Value::as_str).unwrap_or("");
-        let api = cfg.get("api").and_then(Value::as_str).unwrap_or("");
-        let key = cfg.get("apiKey").and_then(Value::as_str).unwrap_or("");
-        println!("Endpoint '{name}' ({api} @ {url}):");
-
-        if let Some(configured) = cfg.get("models").and_then(Value::as_array) {
-            println!("  Configured models:");
-            for m in configured {
-                if let Some(id) = m.get("id").and_then(Value::as_str) {
-                    println!("    - {name}/{id}");
-                }
-            }
-        }
-
-        if refresh && !url.is_empty() {
-            match fetch_endpoint_models(url, key) {
-                Ok(live) => {
-                    println!("  Live /models on server ({}):", live.len());
-                    for (i, id) in live.iter().enumerate() {
-                        println!("    {:>3}) {name}/{id}", i + 1);
+                if let Some(configured) = cfg.get("models").and_then(Value::as_array) {
+                    println!("  Configured models:");
+                    for m in configured {
+                        if let Some(id) = m.get("id").and_then(Value::as_str) {
+                            println!("    - {name}/{id}");
+                        }
                     }
                 }
-                Err(err) => {
-                    println!("  [WARN] Could not query live /models: {err}");
+
+                if refresh && !url.is_empty() {
+                    match fetch_endpoint_models(url, key) {
+                        Ok(live) => {
+                            println!("  Live /models on server ({}):", live.len());
+                            for (i, id) in live.iter().enumerate() {
+                                println!("    {:>3}) {name}/{id}", i + 1);
+                            }
+                        }
+                        Err(err) => {
+                            println!("  [WARN] Could not query live /models: {err}");
+                        }
+                    }
                 }
+                println!();
             }
         }
-        println!();
     }
 
-    if !refresh {
-        println!("Tip: Run `pi-kids models --refresh` to query live `/models` from configured endpoints.");
+    // Also list all models Pi currently has authenticated in <agent_dir> (including opencode-go, anthropic, etc.)
+    if let Ok(pi_bin) = launcher::discover_pi_binary("") {
+        if let Ok(catalog_models) = list_pi_catalog_models(&pi_bin, agent_dir, None) {
+            if !catalog_models.is_empty() {
+                printed_any = true;
+                println!("Available models in Pi Kids ({}):", catalog_models.len());
+                for (i, m) in catalog_models.iter().enumerate() {
+                    println!("  {:>3}) {m}", i + 1);
+                }
+                println!();
+            }
+        }
+    }
+
+    if !printed_any {
+        println!("No authenticated providers or custom endpoints configured yet.");
+        println!("Run `pi-kids setup` or `pi-kids models --base-url <URL>` to query an endpoint.");
+    } else if !refresh && models_path.is_file() {
+        println!("Tip: Run `pi-kids models --refresh` to query live `/models` from custom endpoints.");
     }
     Ok(())
 }
@@ -298,6 +369,28 @@ mod tests {
         assert_eq!(
             parse_model_selection("1, custom-x", &list),
             vec!["model-a", "custom-x"]
+        );
+    }
+
+    #[test]
+    fn parses_pi_list_models_table_and_filters_exact_provider() {
+        let table = r#"
+provider     model                 context  max-out  thinking  images
+opencode     amazon-ergo-1.0       1.0M     131.1K   yes       no
+opencode-go  claude-haiku-5-5      1M       128K     yes       yes
+opencode-go  glm-5.4               1M       131.1K   yes       yes
+"#;
+        assert_eq!(
+            parse_pi_list_models_table(table, Some("opencode-go")),
+            vec!["opencode-go/claude-haiku-5-5", "opencode-go/glm-5.4"]
+        );
+        assert_eq!(
+            parse_pi_list_models_table(table, None),
+            vec![
+                "opencode/amazon-ergo-1.0",
+                "opencode-go/claude-haiku-5-5",
+                "opencode-go/glm-5.4"
+            ]
         );
     }
 
