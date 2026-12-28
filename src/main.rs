@@ -5,7 +5,7 @@ use pi_kids::cli::{Cli, Command};
 use pi_kids::paths::AppPaths;
 use pi_kids::policy::Policy;
 use pi_kids::{
-    cli_mcp, doctor, endpoint, launcher, logs, mcp_cmd, mcp_proxy, profile_cmd, secrets, setup,
+    cli_mcp, doctor, endpoint, launcher, logs, mcp_cmd, mcp_proxy, profile_cmd, setup, uninstall,
 };
 
 fn main() -> ExitCode {
@@ -61,10 +61,6 @@ fn try_main() -> anyhow::Result<ExitCode> {
             )?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Secret { command }) => {
-            secrets::run_secret_cmd(command)?;
-            Ok(ExitCode::SUCCESS)
-        }
         Some(Command::Setup {
             non_interactive,
             skip_pi_install,
@@ -108,6 +104,10 @@ fn try_main() -> anyhow::Result<ExitCode> {
             limit,
         }) => {
             logs::run_logs(&paths, days, server.as_deref(), blocked_only, limit)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Uninstall { yes, keep_data }) => {
+            uninstall::run_uninstall(&paths, yes, keep_data)?;
             Ok(ExitCode::SUCCESS)
         }
     }

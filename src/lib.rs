@@ -14,5 +14,5 @@ pub mod policy;
 pub mod profile_cmd;
 pub mod profiles;
 pub mod provision;
-pub mod secrets;
 pub mod setup;
+pub mod uninstall;

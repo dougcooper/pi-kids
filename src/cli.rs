@@ -57,12 +57,6 @@ pub enum Command {
         command: McpCommand,
     },
 
-    /// Store, retrieve, or delete secrets in the OS keychain (used by Pi's `!command` auth lookup)
-    Secret {
-        #[command(subcommand)]
-        command: SecretCommand,
-    },
-
     /// Interactive parent setup wizard (installs pi-rust if missing, configures policy, auth, sandbox, and optional OS shortcut)
     Setup {
         /// Skip interactive prompts and write defaults only
@@ -124,6 +118,17 @@ pub enum Command {
         #[arg(long, default_value_t = 50)]
         limit: usize,
     },
+
+    /// Uninstall Pi Kids (removes binary, managed data dir, shortcuts, and cargo-dist receipt)
+    Uninstall {
+        /// Skip confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+
+        /// Keep config/profiles/logs data directory (only remove binary, shortcuts, and receipt)
+        #[arg(long)]
+        keep_data: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -165,27 +170,6 @@ pub enum ProfileCommand {
     #[command(visible_alias = "remove", alias = "rm")]
     Delete {
         /// Profile name to delete
-        name: String,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-pub enum SecretCommand {
-    /// Prompt (masked) and store a secret in the OS keychain
-    Set {
-        /// Secret key name (e.g. provider:anthropic or endpoint:omarchy)
-        name: String,
-    },
-
-    /// Print a stored secret from the OS keychain to stdout (for Pi `!command` auth)
-    Get {
-        /// Secret key name
-        name: String,
-    },
-
-    /// Delete a stored secret from the OS keychain
-    Delete {
-        /// Secret key name
         name: String,
     },
 }

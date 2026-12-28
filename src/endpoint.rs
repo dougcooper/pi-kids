@@ -7,17 +7,10 @@ use std::process::{Command, Stdio};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-/// Resolve `$ENV_VAR`, `${ENV_VAR}`, or `!command` (e.g. `!pi-kids secret get ...`) API keys.
+/// Resolve `$ENV_VAR`, `${ENV_VAR}`, or `!command` API keys.
 pub fn resolve_api_key_value(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(cmd_str) = trimmed.strip_prefix('!') {
-        // Fast path: if this is our own `secret get <name>`, read directly from OS keychain
-        if let Some(idx) = cmd_str.find("secret get ") {
-            let secret_name = cmd_str[idx + "secret get ".len()..].trim();
-            if let Ok(secret) = crate::secrets::get_secret(secret_name) {
-                return secret;
-            }
-        }
         let out = if cfg!(windows) {
             Command::new("cmd").args(["/C", cmd_str]).output()
         } else {

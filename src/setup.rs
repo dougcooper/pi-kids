@@ -12,7 +12,6 @@ use crate::paths::AppPaths;
 use crate::policy::{self, Policy, ResolvedPolicy};
 use crate::profiles;
 use crate::provision;
-use crate::secrets;
 
 pub fn run_setup(
     paths: &AppPaths,
@@ -93,8 +92,9 @@ pub fn run_setup(
     let self_exe = env::current_exe().context("failed to determine current executable path")?;
 
     // 3. Optional interactive provider/endpoint + default model configuration
-    if !non_interactive {
-        match configure_provider_interactive(&paths.agent_dir, &self_exe) {
+    // Skip the interactive wizard when `--create-shortcut` or `--non-interactive` was explicitly passed.
+    if !non_interactive && !create_shortcut {
+        match configure_provider_interactive(&paths.agent_dir) {
             Ok(outcome) => {
                 if let Err(err) = configure_model_interactive(
                     &mut policy,
@@ -178,29 +178,90 @@ struct ProviderSetupOutcome {
     suggested_model: Option<String>,
 }
 
+/// Read configured provider names from `auth.json` and `models.json` (never prints keys).
+fn list_configured_provider_names(auth_path: &Path, models_path: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(raw) = fs::read_to_string(auth_path) {
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
+            for k in map.keys() {
+                names.push(k.clone());
+            }
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(models_path) {
+        if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+            if let Some(providers) = parsed.get("providers").and_then(Value::as_object) {
+                for k in providers.keys() {
+                    if !names.iter().any(|existing| existing == k) {
+                        names.push(format!("{k} (custom)"));
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Interactive provider / custom API endpoint configuration powered by `inquire`.
-fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<ProviderSetupOutcome> {
+fn configure_provider_interactive(agent_dir: &Path) -> Result<ProviderSetupOutcome> {
     let auth_path = agent_dir.join("auth.json");
     let models_path = agent_dir.join("models.json");
     let has_existing = auth_path.is_file() || models_path.is_file();
 
     if has_existing {
+        let configured = list_configured_provider_names(&auth_path, &models_path);
+        if !configured.is_empty() {
+            println!("[OK] Configured provider(s): {}", configured.join(", "));
+        }
         if auth_path.is_file() {
-            println!("[OK] Existing managed auth.json: {}", auth_path.display());
+            println!("     auth.json  : {}", auth_path.display());
         }
         if models_path.is_file() {
-            println!("[OK] Existing custom endpoints: {}", models_path.display());
+            println!("     models.json: {}", models_path.display());
         }
-        let proceed = Confirm::new("Configure or add a provider / custom API endpoint?")
-            .with_default(false)
-            .prompt()?;
-        if !proceed {
-            return Ok(ProviderSetupOutcome::default());
+
+        const ACTION_KEEP: &str = "Keep existing providers";
+        const ACTION_ADD: &str = "Add or update a provider / custom API endpoint";
+        const ACTION_CLEAR: &str = "Clear saved providers (reset auth.json / models.json)";
+
+        let action = Select::new(
+            "Provider configuration:",
+            vec![ACTION_KEEP, ACTION_ADD, ACTION_CLEAR],
+        )
+        .prompt()?;
+
+        match action {
+            ACTION_KEEP => return Ok(ProviderSetupOutcome::default()),
+            ACTION_CLEAR => {
+                let confirmed = Confirm::new(
+                    "Remove saved auth.json and models.json from Pi Kids' managed agent directory?",
+                )
+                .with_default(false)
+                .prompt()?;
+                if confirmed {
+                    for p in [&auth_path, &models_path] {
+                        if p.exists() {
+                            provision::set_file_readonly(p, false, true);
+                            let _ = fs::remove_file(p);
+                        }
+                    }
+                    println!("[OK] Cleared saved providers.");
+                    let add_now = Confirm::new("Configure a new provider now?")
+                        .with_default(true)
+                        .prompt()?;
+                    if !add_now {
+                        return Ok(ProviderSetupOutcome::default());
+                    }
+                } else {
+                    return Ok(ProviderSetupOutcome::default());
+                }
+            }
+            _ => {}
         }
     }
 
     println!();
-    let mut choices = vec![
+    let choices = vec![
         "Anthropic (Claude)",
         "Google (Gemini)",
         "OpenAI (GPT)",
@@ -208,77 +269,59 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<P
         "OpenCode Zen (opencode)",
         "OpenCode Go (opencode-go)",
         "Custom API endpoint (Omarchy local AI, Ollama, LM Studio, LiteLLM, proxy)",
+        "Skip for now",
     ];
-    if has_existing {
-        choices.push("Clear saved providers (reset auth.json / models.json)");
-    }
-    choices.push("Skip for now");
 
-    let picked = Select::new("How should Pi Kids connect to an AI model?", choices).prompt()?;
-
-    if picked == "Clear saved providers (reset auth.json / models.json)" {
-        let confirmed = Confirm::new(
-            "Remove saved auth.json and models.json from Pi Kids' managed agent directory?",
-        )
-        .with_default(false)
+    let page_size = choices.len();
+    let picked = Select::new("How should Pi Kids connect to an AI model?", choices)
+        .with_page_size(page_size)
         .prompt()?;
-        if confirmed {
-            for p in [&auth_path, &models_path] {
-                if p.exists() {
-                    provision::set_file_readonly(p, false, true);
-                    let _ = fs::remove_file(p);
-                }
-            }
-            println!("[OK] Cleared saved providers.");
-        }
-        return Ok(ProviderSetupOutcome::default());
-    }
 
     match picked {
         "Anthropic (Claude)" => {
-            configure_builtin_provider_key(&auth_path, "anthropic", self_exe)?;
+            configure_builtin_provider_key(&auth_path, "anthropic")?;
             Ok(ProviderSetupOutcome {
                 provider_id: Some("anthropic".to_string()),
                 suggested_model: Some("anthropic/claude-sonnet-4-5".to_string()),
             })
         }
         "Google (Gemini)" => {
-            configure_builtin_provider_key(&auth_path, "google", self_exe)?;
+            configure_builtin_provider_key(&auth_path, "google")?;
             Ok(ProviderSetupOutcome {
                 provider_id: Some("google".to_string()),
                 suggested_model: Some("google/gemini-2.5-pro".to_string()),
             })
         }
         "OpenAI (GPT)" => {
-            configure_builtin_provider_key(&auth_path, "openai", self_exe)?;
+            configure_builtin_provider_key(&auth_path, "openai")?;
             Ok(ProviderSetupOutcome {
                 provider_id: Some("openai".to_string()),
                 suggested_model: Some("openai/gpt-4o".to_string()),
             })
         }
         "OpenRouter" => {
-            configure_builtin_provider_key(&auth_path, "openrouter", self_exe)?;
+            configure_builtin_provider_key(&auth_path, "openrouter")?;
             Ok(ProviderSetupOutcome {
                 provider_id: Some("openrouter".to_string()),
                 suggested_model: Some("openrouter/anthropic/claude-sonnet-4-5".to_string()),
             })
         }
         "OpenCode Zen (opencode)" => {
-            configure_builtin_provider_key(&auth_path, "opencode", self_exe)?;
+            configure_builtin_provider_key(&auth_path, "opencode")?;
             Ok(ProviderSetupOutcome {
                 provider_id: Some("opencode".to_string()),
                 suggested_model: None,
             })
         }
         "OpenCode Go (opencode-go)" => {
-            configure_builtin_provider_key(&auth_path, "opencode-go", self_exe)?;
+            configure_builtin_provider_key(&auth_path, "opencode-go")?;
             Ok(ProviderSetupOutcome {
                 provider_id: Some("opencode-go".to_string()),
                 suggested_model: None,
             })
         }
         "Custom API endpoint (Omarchy local AI, Ollama, LM Studio, LiteLLM, proxy)" => {
-            let suggested = configure_custom_endpoint(&models_path, self_exe)?;
+            let suggested = configure_custom_endpoint(&models_path)?;
             let provider_id = suggested
                 .as_deref()
                 .and_then(|s| s.split('/').next())
@@ -297,25 +340,20 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<P
     }
 }
 
-/// Prompt (masked!) for an API key and store it in the locked managed config file (default,
-/// no OS keychain prompts), as an `$ENV_VAR` reference, or optionally in the OS Keychain.
+/// Prompt (masked!) for an API key and store it in the locked managed config file (`0400`
+/// owner-only, read-only) or as an `$ENV_VAR` reference.
 fn prompt_and_store_secret(
-    secret_name: &str,
     label: &str,
     allow_empty_local: bool,
-    self_exe: &Path,
 ) -> Result<Option<(String, String)>> {
-    const OPT_MANAGED_FILE: &str =
-        "Managed config file (recommended — locked read-only, no keychain prompts)";
+    const OPT_MANAGED_FILE: &str = "Managed config file (recommended — locked read-only)";
     const OPT_ENV_VAR: &str = "Environment variable reference (e.g. $MY_API_KEY)";
     const OPT_NO_KEY: &str = "No key required (local server like Ollama / LM Studio)";
-    const OPT_KEYCHAIN: &str =
-        "OS Keychain (advanced — may prompt for OS password on macOS / after updates)";
 
     let storage_choices = if allow_empty_local {
-        vec![OPT_MANAGED_FILE, OPT_NO_KEY, OPT_ENV_VAR, OPT_KEYCHAIN]
+        vec![OPT_MANAGED_FILE, OPT_NO_KEY, OPT_ENV_VAR]
     } else {
-        vec![OPT_MANAGED_FILE, OPT_ENV_VAR, OPT_KEYCHAIN]
+        vec![OPT_MANAGED_FILE, OPT_ENV_VAR]
     };
 
     let storage = Select::new(
@@ -338,36 +376,6 @@ fn prompt_and_store_secret(
             let resolved = endpoint::resolve_api_key_value(&ref_str);
             Ok(Some((ref_str, resolved)))
         }
-        OPT_KEYCHAIN => {
-            let raw = Password::new(&format!("Enter API key for {label}:"))
-                .with_display_mode(PasswordDisplayMode::Masked)
-                .without_confirmation()
-                .prompt()?;
-            let trimmed = raw.trim().to_string();
-            if trimmed.is_empty() {
-                return Ok(None);
-            }
-            match secrets::set_secret(secret_name, &trimmed) {
-                Ok(()) => {
-                    let cmd_ref = secrets::pi_command_reference(self_exe, secret_name);
-                    println!("[OK] Stored key in OS Keychain.");
-                    Ok(Some((cmd_ref, trimmed)))
-                }
-                Err(err) => {
-                    println!("[WARN] OS Keychain unavailable ({err}).");
-                    let fallback = Confirm::new(
-                        "Fall back to storing the key in the locked managed config file?",
-                    )
-                    .with_default(true)
-                    .prompt()?;
-                    if fallback {
-                        Ok(Some((trimmed.clone(), trimmed)))
-                    } else {
-                        Ok(None)
-                    }
-                }
-            }
-        }
         _ => {
             let raw = Password::new(&format!("Enter API key for {label}:"))
                 .with_display_mode(PasswordDisplayMode::Masked)
@@ -382,15 +390,8 @@ fn prompt_and_store_secret(
     }
 }
 
-fn configure_builtin_provider_key(
-    auth_path: &Path,
-    provider: &str,
-    self_exe: &Path,
-) -> Result<()> {
-    let secret_name = format!("provider:{provider}");
-    let Some((stored_value, _)) =
-        prompt_and_store_secret(&secret_name, provider, false, self_exe)?
-    else {
+fn configure_builtin_provider_key(auth_path: &Path, provider: &str) -> Result<()> {
+    let Some((stored_value, _)) = prompt_and_store_secret(provider, false)? else {
         return Ok(());
     };
 
@@ -428,7 +429,7 @@ fn configure_builtin_provider_key(
     Ok(())
 }
 
-fn configure_custom_endpoint(models_path: &Path, self_exe: &Path) -> Result<Option<String>> {
+fn configure_custom_endpoint(models_path: &Path) -> Result<Option<String>> {
     println!();
     println!("--- Custom API Endpoint Setup ---");
 
@@ -461,10 +462,7 @@ fn configure_custom_endpoint(models_path: &Path, self_exe: &Path) -> Result<Opti
         .with_help_message("Use openai-completions for Omarchy local AI, Ollama, LM Studio, LiteLLM, vLLM")
         .prompt()?;
 
-    let secret_name = format!("endpoint:{provider_id}");
-    let Some((stored_key, live_key)) =
-        prompt_and_store_secret(&secret_name, &provider_id, true, self_exe)?
-    else {
+    let Some((stored_key, live_key)) = prompt_and_store_secret(&provider_id, true)? else {
         return Ok(None);
     };
 
@@ -616,6 +614,7 @@ fn configure_model_interactive(
             "Select the default AI model (type to filter, Enter to confirm):",
             options,
         )
+        .with_page_size(12)
         .with_starting_cursor(starting_cursor)
         .prompt()?;
 
@@ -774,10 +773,6 @@ fn create_os_shortcut(self_exe: &Path, _data_dir: &Path, title: &str) -> Result<
         if let Some(desktop) =
             directories::UserDirs::new().and_then(|u| u.desktop_dir().map(|p| p.to_path_buf()))
         {
-            let legacy_cmd = desktop.join("Pi Kids.command");
-            if legacy_cmd.exists() {
-                let _ = fs::remove_file(&legacy_cmd);
-            }
             let desktop_link = desktop.join("Pi Kids.app");
             if desktop_link.symlink_metadata().is_ok() {
                 let _ =

@@ -2,9 +2,12 @@ use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
+use serde_json::json;
 
+use crate::audit::AuditLogger;
 use crate::cli_mcp;
 use crate::paths::AppPaths;
 use crate::policy::{FilesystemMode, Policy, ResolvedPolicy};
@@ -447,6 +450,27 @@ pub fn run_launch(
 
     let _lock_guard = provision::AgentLockGuard::capture(&plan.provisioned.agent_dir)?;
 
+    let audit = AuditLogger::new(paths.logs_dir.clone());
+    let mcp_names: Vec<&str> = resolved
+        .policy
+        .enabled_mcp_servers()
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    audit.record_event(
+        "pi-kids",
+        "session_start",
+        "info",
+        None,
+        &json!({
+            "profile": resolved.policy.profile.name,
+            "model": resolved.policy.pi.model,
+            "fs_mode": resolved.policy.host.filesystem_mode.as_str(),
+            "mcp_servers": mcp_names,
+        }),
+    );
+
+    let started = Instant::now();
     let mut cmd = Command::new(&plan.pi_binary);
     cmd.args(&plan.args)
         .current_dir(&plan.cwd)
@@ -461,6 +485,17 @@ pub fn run_launch(
         .with_context(|| format!("failed to execute {}", plan.pi_binary.display()))?;
 
     let code = status.code().unwrap_or(1).clamp(0, 255) as u8;
+    audit.record_event(
+        "pi-kids",
+        "session_end",
+        "info",
+        None,
+        &json!({
+            "profile": resolved.policy.profile.name,
+            "exit_code": code,
+            "duration_secs": started.elapsed().as_secs(),
+        }),
+    );
     Ok(ExitCode::from(code))
 }
 

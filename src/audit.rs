@@ -36,6 +36,18 @@ impl AuditLogger {
         reason: Option<&str>,
         arguments: &Value,
     ) {
+        let decision = if allowed { "allowed" } else { "blocked" };
+        self.record_event(server, tool, decision, reason, arguments);
+    }
+
+    pub fn record_event(
+        &self,
+        server: &str,
+        tool: &str,
+        decision: &str,
+        reason: Option<&str>,
+        details: &Value,
+    ) {
         if fs::create_dir_all(&self.logs_dir).is_err() {
             return;
         }
@@ -47,9 +59,9 @@ impl AuditLogger {
             timestamp: now.to_rfc3339(),
             server: server.to_string(),
             tool: tool.to_string(),
-            decision: if allowed { "allowed" } else { "blocked" }.to_string(),
+            decision: decision.to_string(),
             reason: reason.map(|r| r.to_string()),
-            args_preview: summarize_args(arguments, 180),
+            args_preview: summarize_args(details, 180),
         };
 
         if let Ok(line) = serde_json::to_string(&entry) {
@@ -118,5 +130,46 @@ pub fn read_recent_entries(
         Ok(entries.split_off(start))
     } else {
         Ok(entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn records_session_and_tool_events_and_filters_blocked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logger = AuditLogger::new(tmp.path().to_path_buf());
+
+        logger.record_event(
+            "pi-kids",
+            "session_start",
+            "info",
+            None,
+            &json!({"profile": "sandbox", "fs_mode": "sandbox_only"}),
+        );
+        logger.record("roblox_studio", "script_read", true, None, &json!({"path": "a"}));
+        logger.record(
+            "roblox_studio",
+            "open_cloud_invoke",
+            false,
+            Some("blocked by policy"),
+            &json!({}),
+        );
+
+        let all = read_recent_entries(tmp.path(), 1, None, false, 50).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].tool, "session_start");
+        assert_eq!(all[0].decision, "info");
+
+        let blocked = read_recent_entries(tmp.path(), 1, None, true, 50).unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].tool, "open_cloud_invoke");
+
+        let sessions = read_recent_entries(tmp.path(), 1, Some("pi-kids"), false, 50).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].tool, "session_start");
     }
 }
