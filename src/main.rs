@@ -4,7 +4,9 @@ use clap::Parser;
 use pi_kids::cli::{Cli, Command};
 use pi_kids::paths::AppPaths;
 use pi_kids::policy::Policy;
-use pi_kids::{cli_mcp, doctor, endpoint, launcher, logs, mcp_proxy, profile_cmd, secrets, setup};
+use pi_kids::{
+    cli_mcp, doctor, endpoint, launcher, logs, mcp_cmd, mcp_proxy, profile_cmd, secrets, setup,
+};
 
 fn main() -> ExitCode {
     match try_main() {
@@ -25,14 +27,6 @@ fn try_main() -> anyhow::Result<ExitCode> {
             let resolved =
                 Policy::resolve(&paths, cli.policy.as_deref(), cli.profile.as_deref())?;
             launcher::run_launch(&paths, &resolved, cli.dry_run, &cli.extra_args)
-        }
-        Some(Command::Launch {
-            dry_run,
-            extra_args,
-        }) => {
-            let resolved =
-                Policy::resolve(&paths, cli.policy.as_deref(), cli.profile.as_deref())?;
-            launcher::run_launch(&paths, &resolved, dry_run || cli.dry_run, &extra_args)
         }
         Some(Command::McpProxy {
             server,
@@ -56,6 +50,15 @@ fn try_main() -> anyhow::Result<ExitCode> {
             let sandbox_dir = resolved.policy.resolved_sandbox_dir(&paths);
             paths.ensure_dirs(&sandbox_dir)?;
             cli_mcp::run_cli_mcp(&resolved.policy, &sandbox_dir, &paths.logs_dir)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Mcp { command }) => {
+            mcp_cmd::run_mcp_cmd(
+                &paths,
+                cli.policy.as_deref(),
+                cli.profile.as_deref(),
+                command,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Secret { command }) => {

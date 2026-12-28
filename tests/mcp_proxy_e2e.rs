@@ -359,6 +359,7 @@ fn setup_non_interactive_and_doctor_work_with_custom_server() {
     assert!(list_out.status.success());
     let list_text = String::from_utf8_lossy(&list_out.stdout);
     assert!(list_text.contains("*  godot"), "list output:\n{list_text}");
+    assert!(list_text.contains("godot.toml"), "list output:\n{list_text}");
     assert!(list_text.contains("roblox"));
     assert!(list_text.contains("sandbox"));
 
@@ -369,13 +370,13 @@ fn setup_non_interactive_and_doctor_work_with_custom_server() {
         .unwrap();
     assert!(use_out.status.success());
 
-    let path_out = Command::new(pi_kids_bin())
+    let del_out = Command::new(pi_kids_bin())
         .env("PI_KIDS_HOME", tmp.path())
-        .args(["profile", "path"])
+        .args(["profile", "delete", "godot"])
         .output()
         .unwrap();
-    assert!(path_out.status.success());
-    assert!(String::from_utf8_lossy(&path_out.stdout).contains("roblox.toml"));
+    assert!(del_out.status.success());
+    assert!(!tmp.path().join("profiles").join("godot.toml").exists());
 
     // Doctor with custom policy pointing at mock server passes live MCP probe!
     let custom_policy = tmp.path().join("test-doctor.toml");

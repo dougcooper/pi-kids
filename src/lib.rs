@@ -7,6 +7,7 @@ pub mod endpoint;
 pub mod guards;
 pub mod launcher;
 pub mod logs;
+pub mod mcp_cmd;
 pub mod mcp_proxy;
 pub mod paths;
 pub mod policy;

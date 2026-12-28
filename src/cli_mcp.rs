@@ -36,6 +36,11 @@ pub fn run_cli_mcp(policy: &Policy, sandbox_dir: &Path, logs_dir: &Path) -> Resu
         };
 
         let resp = match method {
+            "ping" => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {}
+            }),
             "initialize" => json!({
                 "jsonrpc": "2.0",
                 "id": id,

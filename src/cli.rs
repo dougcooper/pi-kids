@@ -31,18 +31,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Launch Pi in locked-down Pi Kids mode (default when no subcommand is given)
-    Launch {
-        /// Print resolved launch configuration without spawning Pi
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Extra arguments forwarded to Pi
-        #[arg(last = true)]
-        extra_args: Vec<String>,
-    },
-
-    /// Run the stdio JSON-RPC 2.0 MCP safety proxy for a configured server
+    /// Run the stdio JSON-RPC 2.0 MCP safety proxy for a configured server (internal)
+    #[command(hide = true)]
     McpProxy {
         /// Server name under [mcp_servers.<name>] in policy.toml
         #[arg(long)]
@@ -57,8 +47,15 @@ pub enum Command {
         upstream_args: Vec<String>,
     },
 
-    /// Run the built-in stdio MCP server for allowlisted `[cli_tools.<name>]` entries
+    /// Run the built-in stdio MCP server for allowlisted `[cli_tools.<name>]` entries (internal)
+    #[command(hide = true)]
     CliMcp,
+
+    /// Manage MCP servers for the active (or --profile) profile (list, add, remove, enable, disable, test)
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
 
     /// Store, retrieve, or delete secrets in the OS keychain (used by Pi's `!command` auth lookup)
     Secret {
@@ -134,18 +131,22 @@ pub enum ProfileCommand {
     /// List available built-in and custom profiles and show the current default
     List,
 
-    /// Create a new editable profile in <data_dir>/profiles/<name>.toml
+    /// Create a new editable profile template in <data_dir>/profiles/<name>.toml and open it in your default editor
     Add {
         /// Profile name (letters, digits, '_', or '-')
         name: String,
 
-        /// Starting template: built-in preset ("roblox" or "sandbox") or existing profile name
+        /// Starting template: built-in preset ("sandbox" or "roblox") or existing profile name
         #[arg(long, default_value = "sandbox")]
         from: String,
 
         /// Immediately set the newly created profile as the default
         #[arg(long)]
         set_default: bool,
+
+        /// Create the profile file without opening it in an editor
+        #[arg(long)]
+        no_edit: bool,
     },
 
     /// Select which profile `pi-kids` launches by default
@@ -154,10 +155,17 @@ pub enum ProfileCommand {
         name: String,
     },
 
-    /// Print the file path for a profile (defaults to the active default profile)
-    Path {
-        /// Optional profile name
+    /// Edit a profile in your default text editor ($VISUAL / $EDITOR / OS default)
+    Edit {
+        /// Optional profile name (defaults to the active default profile)
         name: Option<String>,
+    },
+
+    /// Delete a custom profile (or reset a customized built-in preset)
+    #[command(visible_alias = "remove", alias = "rm")]
+    Delete {
+        /// Profile name to delete
+        name: String,
     },
 }
 
@@ -179,5 +187,83 @@ pub enum SecretCommand {
     Delete {
         /// Secret key name
         name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum McpCommand {
+    /// List configured MCP servers and CLI tools for the active profile
+    List,
+
+    /// Show full configuration and tool allowlist for a specific MCP server
+    Get {
+        /// Server name
+        name: String,
+    },
+
+    /// Add or update an MCP server in the active profile (e.g. `pi-kids mcp add foo -- npx ...`)
+    Add {
+        /// Short server name (letters, digits, '_', or '-')
+        name: String,
+
+        /// Built-in discovery adapter (e.g. "roblox_studio") instead of an explicit command
+        #[arg(long)]
+        discovery: Option<String>,
+
+        /// Human-readable description of this MCP server
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Environment variable passed to the server as KEY=VALUE (repeatable)
+        #[arg(short = 'e', long = "env")]
+        env: Vec<String>,
+
+        /// Allow a specific tool name or glob pattern (repeatable)
+        #[arg(long = "allow-tool")]
+        allow_tool: Vec<String>,
+
+        /// Block a specific tool name or glob pattern (repeatable)
+        #[arg(long = "block-tool")]
+        block_tool: Vec<String>,
+
+        /// Allow all tools exposed by this server (sets allow_unknown_tools = true)
+        #[arg(long)]
+        allow_all_tools: bool,
+
+        /// Rate limit in tool calls per minute (0 = unlimited, default: 60)
+        #[arg(long)]
+        max_calls_per_minute: Option<u32>,
+
+        /// Content guard to enable (e.g. "luau", repeatable)
+        #[arg(long = "guard")]
+        guard: Vec<String>,
+
+        /// Server executable and arguments after `--` (e.g. `-- npx -y @scope/mcp-server`)
+        #[arg(last = true)]
+        command_and_args: Vec<String>,
+    },
+
+    /// Remove an MCP server from the active profile
+    Remove {
+        /// Server name
+        name: String,
+    },
+
+    /// Enable an existing MCP server in the active profile
+    Enable {
+        /// Server name
+        name: String,
+    },
+
+    /// Disable an existing MCP server without deleting its config
+    Disable {
+        /// Server name
+        name: String,
+    },
+
+    /// Probe one (or all enabled) MCP server(s) live via initialize + tools/list
+    Test {
+        /// Optional server name (defaults to all enabled servers in the active profile)
+        name: Option<String>,
     },
 }

@@ -134,8 +134,9 @@ pub fn run_setup(
     let should_shortcut = if create_shortcut {
         true
     } else if !non_interactive {
-        Confirm::new("Create a desktop/launcher shortcut for Pi Kids?")
-            .with_default(false)
+        let default_yes = !os_shortcut_exists();
+        Confirm::new("Create a desktop/app launcher shortcut for Pi Kids?")
+            .with_default(default_yes)
             .prompt()
             .unwrap_or(false)
     } else {
@@ -143,7 +144,7 @@ pub fn run_setup(
     };
 
     if should_shortcut {
-        match create_os_shortcut(&self_exe, &policy.profile.title) {
+        match create_os_shortcut(&self_exe, &paths.data_dir, &policy.profile.title) {
             Ok(path) => println!("[OK] Created launcher shortcut: {path}"),
             Err(err) => println!("[WARN] Could not create shortcut: {err}"),
         }
@@ -151,15 +152,8 @@ pub fn run_setup(
 
     println!();
     println!("Next steps:");
-    if policy.mcp_servers.contains_key("roblox_studio") {
-        println!("  1. Open Roblox Studio -> Assistant -> Settings (...) -> Manage MCP Servers");
-        println!("     and turn ON 'Enable Studio as MCP server'.");
-        println!("  2. Run `pi-kids doctor` to verify everything connects cleanly.");
-        println!("  3. Run `pi-kids` to launch!");
-    } else {
-        println!("  1. Run `pi-kids doctor` to verify your setup.");
-        println!("  2. Run `pi-kids` to launch!");
-    }
+    println!("  1. Run `pi-kids doctor` to verify your active profile and connections.");
+    println!("  2. Run `pi-kids` to launch!");
     println!("  Tip: Manage profiles anytime with `pi-kids profile list|add|use`.");
 
     Ok(())
@@ -206,7 +200,7 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<P
     }
 
     println!();
-    let choices = vec![
+    let mut choices = vec![
         "Anthropic (Claude)",
         "Google (Gemini)",
         "OpenAI (GPT)",
@@ -214,10 +208,31 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<P
         "OpenCode Zen (opencode)",
         "OpenCode Go (opencode-go)",
         "Custom API endpoint (Omarchy local AI, Ollama, LM Studio, LiteLLM, proxy)",
-        "Skip for now",
     ];
+    if has_existing {
+        choices.push("Clear saved providers (reset auth.json / models.json)");
+    }
+    choices.push("Skip for now");
 
     let picked = Select::new("How should Pi Kids connect to an AI model?", choices).prompt()?;
+
+    if picked == "Clear saved providers (reset auth.json / models.json)" {
+        let confirmed = Confirm::new(
+            "Remove saved auth.json and models.json from Pi Kids' managed agent directory?",
+        )
+        .with_default(false)
+        .prompt()?;
+        if confirmed {
+            for p in [&auth_path, &models_path] {
+                if p.exists() {
+                    provision::set_file_readonly(p, false, true);
+                    let _ = fs::remove_file(p);
+                }
+            }
+            println!("[OK] Cleared saved providers.");
+        }
+        return Ok(ProviderSetupOutcome::default());
+    }
 
     match picked {
         "Anthropic (Claude)" => {
@@ -282,27 +297,25 @@ fn configure_provider_interactive(agent_dir: &Path, self_exe: &Path) -> Result<P
     }
 }
 
-/// Prompt (masked!) for an API key and store it securely in OS Keychain (preferred),
-/// as an `$ENV_VAR` reference, or in `auth.json`/`models.json`.
+/// Prompt (masked!) for an API key and store it in the locked managed config file (default,
+/// no OS keychain prompts), as an `$ENV_VAR` reference, or optionally in the OS Keychain.
 fn prompt_and_store_secret(
     secret_name: &str,
     label: &str,
     allow_empty_local: bool,
     self_exe: &Path,
 ) -> Result<Option<(String, String)>> {
+    const OPT_MANAGED_FILE: &str =
+        "Managed config file (recommended — locked read-only, no keychain prompts)";
+    const OPT_ENV_VAR: &str = "Environment variable reference (e.g. $MY_API_KEY)";
+    const OPT_NO_KEY: &str = "No key required (local server like Ollama / LM Studio)";
+    const OPT_KEYCHAIN: &str =
+        "OS Keychain (advanced — may prompt for OS password on macOS / after updates)";
+
     let storage_choices = if allow_empty_local {
-        vec![
-            "OS Keychain (recommended — no plaintext key on disk)",
-            "Environment variable reference (e.g. $MY_API_KEY)",
-            "No key required (local server like Ollama / LM Studio)",
-            "Store directly in managed config file",
-        ]
+        vec![OPT_MANAGED_FILE, OPT_NO_KEY, OPT_ENV_VAR, OPT_KEYCHAIN]
     } else {
-        vec![
-            "OS Keychain (recommended — no plaintext key on disk)",
-            "Environment variable reference (e.g. $MY_API_KEY)",
-            "Store directly in managed config file",
-        ]
+        vec![OPT_MANAGED_FILE, OPT_ENV_VAR, OPT_KEYCHAIN]
     };
 
     let storage = Select::new(
@@ -312,10 +325,8 @@ fn prompt_and_store_secret(
     .prompt()?;
 
     match storage {
-        "No key required (local server like Ollama / LM Studio)" => {
-            Ok(Some(("local".to_string(), "local".to_string())))
-        }
-        "Environment variable reference (e.g. $MY_API_KEY)" => {
+        OPT_NO_KEY => Ok(Some(("local".to_string(), "local".to_string()))),
+        OPT_ENV_VAR => {
             let var = Text::new("Environment variable name (without $):")
                 .with_placeholder("MY_API_KEY")
                 .prompt()?;
@@ -327,7 +338,7 @@ fn prompt_and_store_secret(
             let resolved = endpoint::resolve_api_key_value(&ref_str);
             Ok(Some((ref_str, resolved)))
         }
-        "OS Keychain (recommended — no plaintext key on disk)" => {
+        OPT_KEYCHAIN => {
             let raw = Password::new(&format!("Enter API key for {label}:"))
                 .with_display_mode(PasswordDisplayMode::Masked)
                 .without_confirmation()
@@ -339,13 +350,13 @@ fn prompt_and_store_secret(
             match secrets::set_secret(secret_name, &trimmed) {
                 Ok(()) => {
                     let cmd_ref = secrets::pi_command_reference(self_exe, secret_name);
-                    println!("[OK] Stored key in OS Keychain (no plaintext written to disk).");
+                    println!("[OK] Stored key in OS Keychain.");
                     Ok(Some((cmd_ref, trimmed)))
                 }
                 Err(err) => {
                     println!("[WARN] OS Keychain unavailable ({err}).");
                     let fallback = Confirm::new(
-                        "Fall back to storing the key in the managed config file (0600 permissions)?",
+                        "Fall back to storing the key in the locked managed config file?",
                     )
                     .with_default(true)
                     .prompt()?;
@@ -658,7 +669,33 @@ fn prompt_manual_default_model(
     }
 }
 
-fn create_os_shortcut(self_exe: &Path, title: &str) -> Result<String> {
+fn os_shortcut_exists() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        directories::UserDirs::new()
+            .and_then(|u| u.desktop_dir().map(|p| p.join("Pi Kids.lnk").exists()))
+            .unwrap_or(false)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        directories::BaseDirs::new()
+            .map(|b| b.home_dir().join("Applications").join("Pi Kids.app").exists())
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        directories::BaseDirs::new()
+            .map(|b| {
+                b.data_local_dir()
+                    .join("applications")
+                    .join("pi-kids.desktop")
+                    .exists()
+            })
+            .unwrap_or(false)
+    }
+}
+
+fn create_os_shortcut(self_exe: &Path, _data_dir: &Path, title: &str) -> Result<String> {
     #[cfg(target_os = "windows")]
     {
         use std::process::Command;
@@ -691,16 +728,72 @@ fn create_os_shortcut(self_exe: &Path, title: &str) -> Result<String> {
 
     #[cfg(target_os = "macos")]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let desktop = directories::UserDirs::new()
-            .and_then(|u| u.desktop_dir().map(|p| p.to_path_buf()))
-            .context("could not resolve macOS Desktop folder")?;
-        let script_path = desktop.join("Pi Kids.command");
-        let exe = self_exe.to_string_lossy();
-        let contents = format!("#!/bin/sh\n# {title}\nexec \"{exe}\"\n");
-        fs::write(&script_path, contents)?;
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))?;
-        return Ok(script_path.display().to_string());
+        use std::os::unix::fs::{self as unix_fs, PermissionsExt};
+        use std::process::Command;
+
+        let _ = title;
+        let base = directories::BaseDirs::new().context("could not resolve macOS home dir")?;
+        let apps_dir = base.home_dir().join("Applications");
+        fs::create_dir_all(&apps_dir)?;
+        let app_bundle = apps_dir.join("Pi Kids.app");
+        if app_bundle.exists() {
+            let _ = fs::remove_dir_all(&app_bundle);
+        }
+
+        let runtime_dir = _data_dir.join("runtime");
+        fs::create_dir_all(&runtime_dir)?;
+        let run_cmd_path = runtime_dir.join("launch.command");
+        let exe_escaped = self_exe.to_string_lossy().replace('"', "\\\"");
+        let run_cmd = format!(
+            "#!/bin/sh\n\
+             export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\n\
+             exec \"{exe_escaped}\"\n"
+        );
+        fs::write(&run_cmd_path, run_cmd)?;
+        fs::set_permissions(&run_cmd_path, fs::Permissions::from_mode(0o755))?;
+
+        let cmd_escaped = run_cmd_path
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let applescript = format!(
+            "do shell script \"/usr/bin/open -a Terminal \" & quoted form of \"{cmd_escaped}\""
+        );
+
+        let status = Command::new("/usr/bin/osacompile")
+            .arg("-o")
+            .arg(&app_bundle)
+            .args(["-e", &applescript])
+            .status()
+            .context("failed to run /usr/bin/osacompile to build Pi Kids.app")?;
+        if !status.success() {
+            anyhow::bail!("osacompile exited with {status}");
+        }
+
+        let mut created = vec![app_bundle.display().to_string()];
+        if let Some(desktop) =
+            directories::UserDirs::new().and_then(|u| u.desktop_dir().map(|p| p.to_path_buf()))
+        {
+            let legacy_cmd = desktop.join("Pi Kids.command");
+            if legacy_cmd.exists() {
+                let _ = fs::remove_file(&legacy_cmd);
+            }
+            let desktop_link = desktop.join("Pi Kids.app");
+            if desktop_link.symlink_metadata().is_ok() {
+                let _ =
+                    fs::remove_file(&desktop_link).or_else(|_| fs::remove_dir_all(&desktop_link));
+            }
+            match unix_fs::symlink(&app_bundle, &desktop_link) {
+                Ok(()) => created.push(desktop_link.display().to_string()),
+                Err(err) => {
+                    println!(
+                        "[WARN] Created {} (available in Spotlight/Applications), but could not link onto Desktop ({err}).",
+                        app_bundle.display()
+                    );
+                }
+            }
+        }
+        return Ok(created.join(" and "));
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
